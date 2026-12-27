@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       friendlywrt_version:
-        description: "FriendlyWrt 主版本（自动解析上游具体小版本，如 25.12.5 / 24.10.4）"
+        description: "FriendlyWrt 版本（编译时仍自动核对上游最新小版本）"
         required: true
         type: choice
-        default: '25.12'
+        default: '25.12.5'
         options:
-          - '25.12'
-          - '24.10'
+          - '25.12.5'
+          - '24.10.4'
       cpu:
         description: "目标平台（NanoPi R3S 选择 rk3566）"
         required: true
@@ -102,6 +102,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.release_tag.outputs.release_tag }}
       exact_version: ${{ steps.release_tag.outputs.exact_version }}
+      branch_version: ${{ steps.release_tag.outputs.branch_version }}
     steps:
       - name: Validate PPPoE inputs
         run: |
@@ -115,12 +116,14 @@ jobs:
       - name: Get release tag
         id: release_tag
         run: |
-          EXACT_VER="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://raw.githubusercontent.com/friendlyarm/friendlywrt_configs/master-v${{ inputs.friendlywrt_version }}/rockchip/03-custom" 2>/dev/null | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
+          BRANCH_VER="$(echo "${{ inputs.friendlywrt_version }}" | cut -d. -f1,2)"
+          echo "branch_version=$BRANCH_VER" >> "$GITHUB_OUTPUT"
+          EXACT_VER="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://raw.githubusercontent.com/friendlyarm/friendlywrt_configs/master-v${BRANCH_VER}/rockchip/03-custom" 2>/dev/null | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
           [ -n "$EXACT_VER" ] || EXACT_VER="${{ inputs.friendlywrt_version }}"
           echo "exact_version=$EXACT_VER" >> "$GITHUB_OUTPUT"
           release_tag="FriendlyWrt-${{ inputs.cpu }}-${EXACT_VER}-$(date +%Y%m%d-%H%M)"
           echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
-          echo "==> Resolved FriendlyWrt version: ${EXACT_VER} (tag: ${release_tag})"
+          echo "==> Branch: master-v${BRANCH_VER} | Resolved FriendlyWrt version: ${EXACT_VER} (tag: ${release_tag})"
 
       - name: Create release
         uses: softprops/action-gh-release@v2
@@ -165,7 +168,7 @@ jobs:
           mkdir project
           cd project
           repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests \
-            -b "master-v${{ inputs.friendlywrt_version }}" \
+            -b "master-v${{ needs.prepare_release.outputs.branch_version }}" \
             -m "${{ inputs.cpu }}.xml" \
             --repo-url=https://github.com/friendlyarm/repo \
             --no-clone-bundle
@@ -180,7 +183,7 @@ jobs:
 
       - name: Apply software-only customizations
         env:
-          FRIENDLYWRT_VERSION: ${{ inputs.friendlywrt_version }}
+          FRIENDLYWRT_VERSION: ${{ needs.prepare_release.outputs.branch_version }}
           CUSTOM_ROUTER_IP: ${{ inputs.custom_router_ip }}
           ENABLE_OPENCLASH: ${{ inputs.enable_openclash }}
           ENABLE_ADGUARDHOME: ${{ inputs.enable_adguardhome }}
@@ -200,7 +203,7 @@ jobs:
           cd project
           SUFFIX=""
           [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
-          DIST_DIR="friendlywrt$(echo "${{ inputs.friendlywrt_version }}" | awk -F . '{print $1}')${SUFFIX}"
+          DIST_DIR="friendlywrt$(echo "${{ needs.prepare_release.outputs.branch_version }}" | awk -F . '{print $1}')${SUFFIX}"
           CONFIG="rockchip${SUFFIX}"
           cat > .current_config.mk <<EOL
           . device/friendlyelec/${{ inputs.cpu }}/base.mk
@@ -279,7 +282,7 @@ jobs:
           source .current_config.mk
           SUFFIX=""
           [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
-          rootfs_filename="rootfs-friendlywrt-${{ inputs.friendlywrt_version }}${SUFFIX}.tgz"
+          rootfs_filename="rootfs-friendlywrt-${{ needs.prepare_release.outputs.branch_version }}${SUFFIX}.tgz"
           tar czf "../artifact/${rootfs_filename}" "${FRIENDLYWRT_SRC}/${FRIENDLYWRT_ROOTFS}" \
             "${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}"
 
@@ -300,14 +303,14 @@ jobs:
               exit 1
             fi
           fi
-          tar czf "../artifact/host-pm-${{ inputs.friendlywrt_version }}.tgz" "$PM_BIN"
+          tar czf "../artifact/host-pm-${{ needs.prepare_release.outputs.branch_version }}.tgz" "$PM_BIN"
 
           {
             echo "friendlywrt_sha=$(git -C friendlywrt rev-parse --short HEAD)"
             echo "configs_sha=$(git -C configs rev-parse --short HEAD)"
             echo "device_common_sha=$(git -C device/common rev-parse --short HEAD)"
             echo "device_plat_sha=$(git -C device/friendlyelec rev-parse --short HEAD)"
-          } > "../artifact/meta-friendlywrt-${{ inputs.friendlywrt_version }}.txt"
+          } > "../artifact/meta-friendlywrt-${{ needs.prepare_release.outputs.branch_version }}.txt"
 
       - name: Upload intermediate assets to release
         env:
@@ -348,7 +351,7 @@ jobs:
           mkdir project
           cd project
           repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests \
-            -b "master-v${{ inputs.friendlywrt_version }}" \
+            -b "master-v${{ needs.prepare_release.outputs.branch_version }}" \
             -m "${{ inputs.cpu }}.xml" \
             --repo-url=https://github.com/friendlyarm/repo \
             --no-clone-bundle
@@ -372,9 +375,9 @@ jobs:
           [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
           gh release download "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            -p "rootfs-friendlywrt-${{ inputs.friendlywrt_version }}${SUFFIX}.tgz" \
-            -p "host-pm-${{ inputs.friendlywrt_version }}.tgz" \
-            -p "meta-friendlywrt-${{ inputs.friendlywrt_version }}.txt" \
+            -p "rootfs-friendlywrt-${{ needs.prepare_release.outputs.branch_version }}${SUFFIX}.tgz" \
+            -p "host-pm-${{ needs.prepare_release.outputs.branch_version }}.tgz" \
+            -p "meta-friendlywrt-${{ needs.prepare_release.outputs.branch_version }}.txt" \
             -D . --clobber
 
       - name: Prepare image config
@@ -396,7 +399,7 @@ jobs:
           EXACT_VER="${{ needs.prepare_release.outputs.exact_version }}"
           IMG_FILE="${MODEL}-FriendlyWrt-${EXACT_VER}${SUFFIX}.img"
           TGZ_FILE="images-${MODEL}-FriendlyWrt-${EXACT_VER}${SUFFIX}.tgz"
-          DIST_DIR="friendlywrt$(echo "${{ inputs.friendlywrt_version }}" | awk -F . '{print $1}')${SUFFIX}"
+          DIST_DIR="friendlywrt$(echo "${{ needs.prepare_release.outputs.branch_version }}" | awk -F . '{print $1}')${SUFFIX}"
           CONFIG="rockchip${SUFFIX}"
           BASE_ROOTFS_MB="$(bash -c '. device/friendlyelec/${{ inputs.cpu }}/base.mk && echo "${TARGET_ROOTFS_PARTSIZE:-1280}"')"
           BASE_SD_MB="$(bash -c '. device/friendlyelec/${{ inputs.cpu }}/base.mk && echo "${TARGET_SD_IMAGESIZE:-3584}"')"
@@ -423,8 +426,8 @@ jobs:
       - name: Unpack rootfs and host package-manager
         run: |
           cd project
-          tar xzf "../rootfs-friendlywrt-${{ inputs.friendlywrt_version }}${{ steps.config.outputs.suffix }}.tgz"
-          tar xzf "../host-pm-${{ inputs.friendlywrt_version }}.tgz"
+          tar xzf "../rootfs-friendlywrt-${{ needs.prepare_release.outputs.branch_version }}${{ steps.config.outputs.suffix }}.tgz"
+          tar xzf "../host-pm-${{ needs.prepare_release.outputs.branch_version }}.tgz"
 
       - name: Compile stock official u-boot and kernel (no hardware edits)
         run: |
@@ -466,7 +469,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
         run: |
-          source "./meta-friendlywrt-${{ inputs.friendlywrt_version }}.txt"
+          source "./meta-friendlywrt-${{ needs.prepare_release.outputs.branch_version }}.txt"
           KERNEL_SHA="$(git -C project/kernel rev-parse --short HEAD)"
           UBOOT_SHA="$(git -C project/u-boot rev-parse --short HEAD)"
           RKBIN_SHA="$(git -C project/rkbin rev-parse --short HEAD)"
@@ -475,7 +478,7 @@ jobs:
           ## FriendlyWrt 官方硬件 + 自定义软件自动构建
 
           - **型号 / 平台**: \`${{ steps.config.outputs.model }}\` (\`${{ inputs.cpu }}\`)
-          - **FriendlyWrt 版本**: \`v${{ needs.prepare_release.outputs.exact_version }}\`（上游分支 \`master-v${{ inputs.friendlywrt_version }}\`）
+          - **FriendlyWrt 版本**: \`v${{ needs.prepare_release.outputs.exact_version }}\`（上游分支 \`master-v${{ needs.prepare_release.outputs.branch_version }}\`）
           - **默认后台地址**: \`http://${{ inputs.custom_router_ip }}\`（旁路由默认 eth0→br-lan，eth1→IPTV；启用 PPPoE 时保留官方映射）
           - **/overlay (userdata) 分区**: \`${{ inputs.overlay_size_mb }} MiB\`（SD 镜像总大小 \`${{ steps.config.outputs.sd_img_mb }} MB\`，\`/opt\` 首次开机自动扩容占满剩余空间）
           - **硬件配置策略**: 100% 沿用友善官方 \`u-boot\` / \`rkbin\` / \`kernel\` / DTB / 驱动，未做任何硬件参数修改
