@@ -4,14 +4,19 @@
 
 ## 原则：零硬件修改，仅更新官方源码与软件
 
-- **完全保留官方（不改一行）**：`u-boot`、`rkbin`、`kernel-rockchip`（含 `defconfig` / DTS / OPP 电压表 / 频率表）、`device/friendlyelec/*`、`sd-fuse_*`、`eth0/eth1/br-lan` 网口映射。`scripts/custome_kernel_config.sh` 保持上游原样且工作流中**不调用**。
+- **完全保留官方（不改一行）**：`u-boot`、`rkbin`、`kernel-rockchip`（含 `defconfig` / DTS / OPP 电压表 / 频率表）、`device/friendlyelec/*`、`sd-fuse_*`。`scripts/custome_kernel_config.sh` 保持上游原样且工作流中**不调用**。
 - **自动同步最新官方**：每次运行均从 `friendlyarm/friendlywrt_manifests`（默认 `master-v25.12`）拉取最新 `friendlywrt`、官方 `kernel-rockchip`、`uboot-rockchip`、`rkbin`，并在 Release 说明中记录各仓库 commit SHA 与镜像 SHA-256。
+- **网口方案对齐当前旁路由接线（纯 UCI 软件配置，未改驱动/设备树）**：
+  - 默认旁路由模式（`enable_pppoe=no`）通过 [`files/etc/uci-defaults/99-custom.sh`](files/etc/uci-defaults/99-custom.sh) 配置：
+    - **机身 WAN 口（`eth0`，`fe010000.ethernet`）** → `br-lan` 静态 IP（默认 `192.168.2.254`，网关 `192.168.2.1`），并关闭 LAN DHCP 避免与主路由冲突；
+    - **机身 LAN 口（`eth1`，PCIe `0000:01:00.0`）** → 独立 `IPTV` 接口（DHCP、`igmpversion=2`、`defaultroute=0`、`peerdns=0`、`metric=50`）。
+  - 公开仓库**不包含**任何私有 `macaddr` / `clientid` / `vendorid` / 密钥，刷机后导入私人备份即可自动补齐 `IPTV` 鉴权参数与 `rtp2httpd` 绑定。
+  - 若启用 `enable_pppoe=yes`，则保留官方主路由 `eth0=WAN`、`eth1=LAN` 默认映射。
 - **对齐你的 ImmortalWrt 软件方案（不含 Passwall）**：
   - `enable_openclash`（默认开启）：`luci-app-openclash` + 最新 Mihomo `clash_meta`（`arm64`）+ `GeoIP.dat` / `GeoSite.dat`
   - `enable_adguardhome`（默认开启）：`adguardhome` + `luci-app-adguardhome`
   - `enable_lucky`（默认开启）：`lucky` + `luci-app-lucky` + 中文语言包
   - `enable_extra_apps`（默认开启）：`rclone`、`wireguard-tools`、`luci-proto-wireguard`、`openvpn-openssl`、`luci-app-ttyd`、`luci-app-argon-config`、`openssh-sftp-server`、`ruby`、`ruby-yaml`、`libuci-lua`、`luci-compat`、`curl`、`bash`、`ip-full`、`unzip`；`25.12` 额外含 `luci-app-filemanager` 与中文包管理器
-  - `custom_router_ip`（默认 `192.168.2.254`）：首次开机通过 [`files/etc/uci-defaults/99-custom.sh`](files/etc/uci-defaults/99-custom.sh) 设置 LAN IP，**不改动官方网口绑定**
 
 ## 如何触发构建
 
