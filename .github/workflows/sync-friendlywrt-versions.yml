@@ -232,10 +232,7 @@ jobs:
             if gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 --json title --jq '.[].title' | grep -Fxq "$TITLE"; then
               echo "Issue already exists: ${TITLE}"
             else
-              BODY="检测到友善官方上游 FriendlyWrt 已发布新版本：**\`${V1}\`** / **\`${V2}\`**。
-
-- 直接打开 Actions 点击 **Run workflow** 仍会自动编译并发布最新 **\`${V1}\`**。
-- 如希望连同 \`Run workflow\` 下拉框中的版本号文字也自动改写，可在仓库 **Settings → Secrets and variables → Actions** 中可选配置 Fine-grained PAT Secret \`WORKFLOW_SYNC_TOKEN\`（最小权限：\`Contents: Read and write\`、\`Workflows: Read and write\`）。"
+              BODY="$(printf '%s\n\n- %s\n- %s\n' "检测到友善官方上游 FriendlyWrt 已发布新版本：**\`${V1}\`** / **\`${V2}\`**。" "直接打开 Actions 点击 **Run workflow** 仍会自动编译并发布最新 **\`${V1}\`**。" "如希望连同 \`Run workflow\` 下拉框中的版本号文字也自动改写，可在仓库 **Settings → Secrets and variables → Actions** 中可选配置 Fine-grained PAT Secret \`WORKFLOW_SYNC_TOKEN\`（最小权限：\`Contents: Read and write\`、\`Workflows: Read and write\`）。")"
               gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
             fi
           fi
