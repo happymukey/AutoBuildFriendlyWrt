@@ -16,7 +16,7 @@
   - `enable_openclash`（默认开启）：`luci-app-openclash` + 最新 Mihomo `clash_meta`（`arm64`）+ `GeoIP.dat` / `GeoSite.dat`
   - `enable_adguardhome`（默认开启）：`adguardhome` + `luci-app-adguardhome`
   - `enable_lucky`（默认开启）：`lucky` + `luci-app-lucky` + 中文语言包
-  - `enable_extra_apps`（默认开启）：`rclone`、`wireguard-tools`、`luci-proto-wireguard`、`openvpn-openssl`、`luci-app-ttyd`、`luci-app-argon-config`、`openssh-sftp-server`、`ruby`、`ruby-yaml`、`libuci-lua`、`luci-compat`、`curl`、`bash`、`ip-full`、`unzip`；`25.12` 额外含 `luci-app-filemanager` 与中文包管理器
+  - `enable_extra_apps`（默认开启）：`rclone`、`wireguard-tools`、`luci-proto-wireguard`、`openvpn-openssl`、`luci-app-ttyd`、`openssh-sftp-server`、`ruby`、`ruby-yaml`、`libuci-lua`、`luci-compat`、`curl`、`bash`、`ip-full`、`unzip`；`25.12` 额外含中文包管理器
 
 ## 如何触发构建
 

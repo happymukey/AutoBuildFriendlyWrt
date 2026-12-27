@@ -42,14 +42,6 @@ if [ "$ENABLE_LUCKY" = "true" ]; then
     rm -rf /tmp/lucky-src
 fi
 
-if [ "$ENABLE_EXTRA_APPS" = "true" ]; then
-    echo "==> Cloning luci-app-argon-config (jerrykuku/luci-app-argon-config master)..."
-    rm -rf /tmp/argon-cfg-src "$CUSTOM_PKG_DIR/luci-app-argon-config"
-    git clone --depth=1 https://github.com/jerrykuku/luci-app-argon-config.git /tmp/argon-cfg-src
-    cp -a /tmp/argon-cfg-src "$CUSTOM_PKG_DIR/luci-app-argon-config"
-    rm -rf /tmp/argon-cfg-src
-fi
-
 # Generate software selection fragment (06-user-custom) without touching 01-nanopi hardware flags
 write_user_config() {
     local out_file="$1"
@@ -73,18 +65,12 @@ CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
 CONFIG_PACKAGE_luci-app-ttyd=y
 CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
-CONFIG_PACKAGE_luci-app-argon-config=y
-CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
 CONFIG_PACKAGE_kmod-tun=y
 CONFIG_PACKAGE_kmod-inet-diag=y
 CONFIG_PACKAGE_kmod-nft-tproxy=y
 EOF
             if [ "${FW_VERSION%%.*}" -ge 25 ]; then
-                cat <<'EOF'
-CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
-CONFIG_PACKAGE_luci-app-filemanager=y
-CONFIG_PACKAGE_luci-i18n-filemanager-zh-cn=y
-EOF
+                echo "CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y"
             else
                 echo "CONFIG_PACKAGE_luci-i18n-opkg-zh-cn=y"
             fi
