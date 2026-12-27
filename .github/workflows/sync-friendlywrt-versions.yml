@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   sync_versions:
@@ -194,19 +195,47 @@ jobs:
           V1: ${{ steps.upstream.outputs.v1 }}
           V2: ${{ steps.upstream.outputs.v2 }}
           SYNC_TOKEN: ${{ secrets.WORKFLOW_SYNC_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if git diff --quiet; then
             echo "Already up to date (${V1} / ${V2})"
             exit 0
           fi
 
-          if [ -z "$SYNC_TOKEN" ]; then
-            echo "::notice::Detected new upstream FriendlyWrt versions (${V1} / ${V2}). Configure repository secret WORKFLOW_SYNC_TOKEN (Fine-grained PAT with Contents: Read and write + Workflows: Read and write) to enable automatic commits."
+          WF_CHANGED=0
+          if ! git diff --quiet .github/workflows/build-friendlywrt.yml; then
+            WF_CHANGED=1
+          fi
+
+          if [ -n "$SYNC_TOKEN" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/workflows/build-friendlywrt.yml README.md
+            git commit -m "chore(ci): sync FriendlyWrt versions to ${V1} / ${V2}"
+            git push origin main
             exit 0
           fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .github/workflows/build-friendlywrt.yml README.md
-          git commit -m "chore(ci): sync FriendlyWrt versions to ${V1} / ${V2}"
-          git push origin main
+          # Default zero-PAT mode: do not touch workflow files with default GITHUB_TOKEN
+          git checkout -- .github/workflows/build-friendlywrt.yml
+
+          if ! git diff --quiet README.md; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add README.md
+            git commit -m "chore(docs): sync FriendlyWrt latest versions to ${V1} / ${V2}"
+            git push origin main
+          fi
+
+          if [ "$WF_CHANGED" -eq 1 ]; then
+            TITLE="[版本更新] FriendlyWrt 上游发布新版本：${V1} / ${V2}"
+            if gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 --json title --jq '.[].title' | grep -Fxq "$TITLE"; then
+              echo "Issue already exists: ${TITLE}"
+            else
+              BODY="检测到友善官方上游 FriendlyWrt 已发布新版本：**\`${V1}\`** / **\`${V2}\`**。
+
+- 直接打开 Actions 点击 **Run workflow** 仍会自动编译并发布最新 **\`${V1}\`**。
+- 如希望连同 \`Run workflow\` 下拉框中的版本号文字也自动改写，可在仓库 **Settings → Secrets and variables → Actions** 中可选配置 Fine-grained PAT Secret \`WORKFLOW_SYNC_TOKEN\`（最小权限：\`Contents: Read and write\`、\`Workflows: Read and write\`）。"
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$BODY"
+            fi
+          fi

@@ -38,7 +38,9 @@ GitHub → **Actions** → **Build FriendlyWrt (Official Hardware + Custom Softw
 
 仓库内置 [`sync-friendlywrt-versions.yml`](.github/workflows/sync-friendlywrt-versions.yml)（**Sync FriendlyWrt Patch Versions**），每天北京时间 `11:00`（UTC `03:00`）通过 GitHub API 自动发现最新 `master-vX.Y` 分支（含未来 `v26+` 大版本），校验 `rk3566.xml` 存在且 `rockchip/03-custom` 中的 `CONFIG_VERSION_NUMBER` 合法后，取最新 2 个版本同步更新 `Run workflow` 下拉框及本 README 中的示例版本号。
 
-如需开启自动提交推送，请在仓库 **Settings → Secrets and variables → Actions** 中新增 Secret `WORKFLOW_SYNC_TOKEN`（Fine-grained PAT，仅授权本仓库），所需最小权限：
+**默认免配置即可全自动运行**：发现上游 `25.12.x` / `v26.xx` 新版本时，会自动更新 `README.md` 并创建去重的 GitHub Issue 提醒（直接点 **Run workflow** 仍会自动编译最新小版本）。
+
+如希望连同 `Run workflow` 下拉框文字一起自动改写，再可选在仓库 **Settings → Secrets and variables → Actions** 中新增 Secret `WORKFLOW_SYNC_TOKEN`（Fine-grained PAT，仅授权本仓库），所需最小权限：
 - `Contents`: `Read and write`
 - `Workflows`: `Read and write`
 
