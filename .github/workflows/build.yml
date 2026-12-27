@@ -1,400 +1,442 @@
-name: Build FriendlyWrt
+name: Build FriendlyWrt (Official Hardware + Custom Software)
 
 on:
-  watch:
-    types: started
+  workflow_dispatch:
+    inputs:
+      friendlywrt_version:
+        description: "FriendlyWrt 版本"
+        required: true
+        type: choice
+        default: '25.12'
+        options:
+          - '25.12'
+          - '24.10'
+      cpu:
+        description: "目标平台（NanoPi R3S 选择 rk3566）"
+        required: true
+        type: choice
+        default: 'rk3566'
+        options:
+          - rk3566
+          - rk3568
+          - rk3588
+          - rk3528
+          - rk3576
+          - rk3399
+          - rk3328
+      custom_router_ip:
+        description: "管理后台 LAN IP（不改动官方网口映射）"
+        required: true
+        default: '192.168.2.254'
+      include_docker:
+        description: "是否使用官方 docker 配置变体"
+        required: true
+        type: choice
+        default: 'no'
+        options:
+          - 'no'
+          - 'yes'
+      enable_openclash:
+        description: "集成 OpenClash + Mihomo Smart 内核与 Geo 数据"
+        required: false
+        type: boolean
+        default: true
+      enable_adguardhome:
+        description: "集成 AdGuard Home 与 LuCI 界面"
+        required: false
+        type: boolean
+        default: true
+      enable_lucky:
+        description: "集成 Lucky 与 LuCI 界面"
+        required: false
+        type: boolean
+        default: true
+      enable_extra_apps:
+        description: "集成常用工具（rclone/WireGuard/OpenVPN/ttyd/filemanager/argon-config 等，不含 Passwall）"
+        required: false
+        type: boolean
+        default: true
+      enable_pppoe:
+        description: "是否预置 PPPoE 拨号"
+        required: true
+        type: choice
+        default: 'no'
+        options:
+          - 'no'
+          - 'yes'
+      pppoe_account:
+        description: "宽带账号（启用 PPPoE 时填写）"
+        required: false
+      pppoe_password:
+        description: "宽带密码（启用 PPPoE 时填写）"
+        required: false
+      build_eflasher:
+        description: "额外打包 eFlasher 镜像（默认仅产出 SD 启动/刷机镜像）"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
 jobs:
   prepare_release:
     runs-on: ubuntu-22.04
-    if: github.event.repository.owner.id == github.event.sender.id
-    steps:
-    - name: Get release tag
-      id: release_tag
-      run: |
-        release_tag="FriendlyWrt-$(date +%Y-%m-%d)"
-        echo "release_tag=$release_tag" >> $GITHUB_OUTPUT
-
-    - name: Create empty release
-      id: release
-      uses: softprops/action-gh-release@v1
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        tag_name: ${{ steps.release_tag.outputs.release_tag }}
-        draft: false
-        prerelease: false
     outputs:
       release_tag: ${{ steps.release_tag.outputs.release_tag }}
-      upload_url: ${{ steps.release.outputs.upload_url }}
+    steps:
+      - name: Validate PPPoE inputs
+        run: |
+          if [[ "${{ inputs.enable_pppoe }}" == "yes" ]]; then
+            if [[ -z "${{ inputs.pppoe_account }}" || -z "${{ inputs.pppoe_password }}" ]]; then
+              echo "Error: pppoe_account and pppoe_password are required when enable_pppoe=yes"
+              exit 1
+            fi
+          fi
+
+      - name: Get release tag
+        id: release_tag
+        run: |
+          release_tag="FriendlyWrt-${{ inputs.cpu }}-${{ inputs.friendlywrt_version }}-$(date +%Y%m%d-%H%M)"
+          echo "release_tag=$release_tag" >> "$GITHUB_OUTPUT"
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.release_tag.outputs.release_tag }}
+          name: "FriendlyWrt ${{ inputs.cpu }} v${{ inputs.friendlywrt_version }}"
+          draft: false
+          prerelease: false
 
   build_friendlywrt:
     needs: prepare_release
     runs-on: ubuntu-22.04
-    if: github.event.repository.owner.id == github.event.sender.id
-    strategy:
-      matrix:
-        VERSION: ['25.12', '24.10']
-        SET: [docker, non-docker]
-
     steps:
-    - name: Checkout
-      uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    - name: Initialization environment
-      env:
-        DEBIAN_FRONTEND: noninteractive
-      run: |
-        sudo rm -rf /etc/apt/sources.list.d
-        wget https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
-        sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
-        sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
-        sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
-        sed -i -e 's/^(tar xf fa-toolchain/# (tar xf fa-toolchain/g' install.sh
-        sudo -E bash ./install.sh
-        git config --global user.name 'GitHub Actions'
-        git config --global user.email 'noreply@github.com'
-        git config --global color.ui false
-        git clone https://github.com/friendlyarm/repo
-        sudo -E cp repo/repo /usr/bin/
-        mkdir -p ./artifact
-        sudo swapoff -a || true
-        sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /usr/local/share/boost /opt/ghc 2>/dev/null || true
-        echo "cores: $(nproc)"
+      - name: Initialization environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo rm -rf /etc/apt/sources.list.d
+          wget -q https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
+          sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
+          sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
+          sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
+          sed -i -e 's/^(tar xf fa-toolchain/# (tar xf fa-toolchain/g' install.sh
+          sudo -E bash ./install.sh
+          git config --global user.name 'GitHub Actions'
+          git config --global user.email 'noreply@github.com'
+          git config --global color.ui false
+          git clone --depth=1 https://github.com/friendlyarm/repo
+          sudo -E cp repo/repo /usr/bin/
+          mkdir -p ./artifact
+          sudo swapoff -a || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /usr/local/share/boost /opt/ghc 2>/dev/null || true
+          echo "cores: $(nproc)"
 
-    - name: Download source
-      run: |
-        mkdir project
-        cd project
-        repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests -b master-v${{ matrix.VERSION }} \
-                -m rk3399.xml --repo-url=https://github.com/friendlyarm/repo  --no-clone-bundle
+      - name: Download official FriendlyWrt source
+        run: |
+          mkdir project
+          cd project
+          repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests \
+            -b "master-v${{ inputs.friendlywrt_version }}" \
+            -m "${{ inputs.cpu }}.xml" \
+            --repo-url=https://github.com/friendlyarm/repo \
+            --no-clone-bundle
 
-        repo sync -c friendlywrt --no-clone-bundle
-        repo sync -c configs --no-clone-bundle
-        repo sync -c device/common --no-clone-bundle
-        repo sync -c device/friendlyelec --no-clone-bundle
-        repo sync -c scripts --no-clone-bundle
-        repo sync -c scripts/sd-fuse  --no-clone-bundle
-        repo sync -c toolchain  --no-clone-bundle
+          repo sync -c friendlywrt --no-clone-bundle
+          repo sync -c configs --no-clone-bundle
+          repo sync -c device/common --no-clone-bundle
+          repo sync -c device/friendlyelec --no-clone-bundle
+          repo sync -c scripts --no-clone-bundle
+          repo sync -c scripts/sd-fuse --no-clone-bundle
+          repo sync -c toolchain --no-clone-bundle
 
-    - name: Apply customizations
-      run: |
-        cd project
-        source ../scripts/custome_config.sh
+      - name: Apply software-only customizations
+        env:
+          FRIENDLYWRT_VERSION: ${{ inputs.friendlywrt_version }}
+          CUSTOM_ROUTER_IP: ${{ inputs.custom_router_ip }}
+          ENABLE_OPENCLASH: ${{ inputs.enable_openclash }}
+          ENABLE_ADGUARDHOME: ${{ inputs.enable_adguardhome }}
+          ENABLE_LUCKY: ${{ inputs.enable_lucky }}
+          ENABLE_EXTRA_APPS: ${{ inputs.enable_extra_apps }}
+          ENABLE_PPPOE: ${{ inputs.enable_pppoe }}
+          PPPOE_ACCOUNT: ${{ inputs.pppoe_account }}
+          PPPOE_PASSWORD: ${{ inputs.pppoe_password }}
+        run: |
+          chmod +x scripts/custome_config.sh files/etc/uci-defaults/99-custom.sh
+          cd project
+          source ../scripts/custome_config.sh
 
-    - name: Prepare dot config and feeds
-      run: |
-        cd project
-        [ "${{ matrix.SET }}" == "docker" ] && SUFFIX="-docker"
-        DIST_DIR=friendlywrt$(echo ${{ matrix.VERSION }}|awk -F . '{print $1}')${SUFFIX}
-        CONFIG=rockchip${SUFFIX}
-        cat > .current_config.mk <<EOL
-        . device/friendlyelec/rk3399/base.mk
-        TARGET_IMAGE_DIRNAME=${DIST_DIR}
-        TARGET_FRIENDLYWRT_CONFIG=${CONFIG}
-        EOL
-        DEBUG_DOT_CONFIG=1 ./build.sh friendlywrt
+      - name: Prepare dot config and feeds
+        run: |
+          cd project
+          SUFFIX=""
+          [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
+          DIST_DIR="friendlywrt$(echo "${{ inputs.friendlywrt_version }}" | awk -F . '{print $1}')${SUFFIX}"
+          CONFIG="rockchip${SUFFIX}"
+          cat > .current_config.mk <<EOL
+          . device/friendlyelec/${{ inputs.cpu }}/base.mk
+          TARGET_IMAGE_DIRNAME=${DIST_DIR}
+          TARGET_FRIENDLYWRT_CONFIG=${CONFIG}
+          EOL
+          DEBUG_DOT_CONFIG=1 ./build.sh friendlywrt
 
-    - name: Download package
-      run: |
-        cd project/friendlywrt
-        make download -j8
-        find dl -size -1024c -exec ls -l {} \;
-        find dl -size -1024c -exec rm -f {} \;
+      - name: Download packages
+        run: |
+          cd project/friendlywrt
+          make download -j8
+          find dl -size -1024c -exec ls -l {} \;
+          find dl -size -1024c -exec rm -f {} \;
 
-    - name: Compile friendlyWrt
-      id: compile
-      continue-on-error: true
-      run: |
-        cd project/friendlywrt
-        if ! make -j$(nproc); then
-          echo "::warning::parallel build failed, retrying with V=s"
+      - name: Compile FriendlyWrt
+        id: compile
+        continue-on-error: true
+        run: |
+          cd project/friendlywrt
+          if ! make -j"$(nproc)"; then
+            echo "::warning::parallel build failed, retrying with V=s"
+            make -j1 V=s
+          fi
+
+      - name: Retry compile single-threaded
+        if: steps.compile.outcome == 'failure'
+        run: |
+          cd project/friendlywrt
           make -j1 V=s
-        fi
 
-    - name: Check the result and try again
-      if: steps.compile.outcome == 'failure'
-      run: |
-        cd project/friendlywrt
-        make -j1 V=s
+      - name: Package rootfs, host-pm, and source metadata
+        run: |
+          cd project
+          source .current_config.mk
+          SUFFIX=""
+          [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
+          rootfs_filename="rootfs-friendlywrt-${{ inputs.friendlywrt_version }}${SUFFIX}.tgz"
+          tar czf "../artifact/${rootfs_filename}" "${FRIENDLYWRT_SRC}/${FRIENDLYWRT_ROOTFS}" \
+            "${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}"
 
-    - name: Create rootfs package
-      id: create_rootfs_package
-      run: |
-        cd project
-        source .current_config.mk
-        [ "${{ matrix.SET }}" == "docker" ] && SUFFIX="-docker"
-        rootfs_filename="rootfs-friendlywrt-${{ matrix.VERSION }}${SUFFIX}.tgz"
-        tar czf ../artifact/${rootfs_filename} ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_ROOTFS} \
-              ${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}
-        echo "rootfs_filename=$rootfs_filename" >> $GITHUB_OUTPUT
-
-    - name: Create host package-manager bundle
-      id: create_host_pm_package
-      if: matrix.SET == 'non-docker'
-      run: |
-        cd project
-        source .current_config.mk
-        PM_BIN=
-        [ -f ${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk ]  && PM_BIN=${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk
-        [ -f ${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg ] && PM_BIN=${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg
-        if [ -z "$PM_BIN" ]; then
-          echo "ERROR: neither apk nor opkg found under ${FRIENDLYWRT_SRC}/staging_dir/host/bin/"
-          exit 1
-        fi
-        echo "Detected host package manager: $PM_BIN"
-
-        ldd_out=$(ldd "$PM_BIN" 2>&1 || true)
-        echo "$ldd_out"
-        if ! echo "$ldd_out" | grep -q "not a dynamic executable"; then
-          bad_paths=$(echo "$ldd_out" | grep -oE '=> /[^ ]+' | sed 's|=> ||' \
-                       | grep -vE '^/(lib|lib64|usr/lib)/' || true)
-          not_found=$(echo "$ldd_out" | grep -F "not found" || true)
-          if [ -n "$bad_paths" ] || [ -n "$not_found" ]; then
-            echo "ERROR: $PM_BIN has non-portable dynamic dependencies:"
-            [ -n "$bad_paths" ] && { echo "non-system paths:"; echo "$bad_paths"; }
-            [ -n "$not_found" ] && { echo "unresolved:"; echo "$not_found"; }
+          PM_BIN=""
+          [ -f "${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk" ] && PM_BIN="${FRIENDLYWRT_SRC}/staging_dir/host/bin/apk"
+          [ -f "${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg" ] && PM_BIN="${FRIENDLYWRT_SRC}/staging_dir/host/bin/opkg"
+          if [ -z "$PM_BIN" ]; then
+            echo "ERROR: neither apk nor opkg found under ${FRIENDLYWRT_SRC}/staging_dir/host/bin/"
             exit 1
           fi
-        fi
+          ldd_out="$(ldd "$PM_BIN" 2>&1 || true)"
+          echo "$ldd_out"
+          if ! echo "$ldd_out" | grep -q "not a dynamic executable"; then
+            bad_paths="$(echo "$ldd_out" | grep -oE '=> /[^ ]+' | sed 's|=> ||' | grep -vE '^/(lib|lib64|usr/lib)/' || true)"
+            not_found="$(echo "$ldd_out" | grep -F "not found" || true)"
+            if [ -n "$bad_paths" ] || [ -n "$not_found" ]; then
+              echo "ERROR: $PM_BIN has non-portable dynamic dependencies"
+              exit 1
+            fi
+          fi
+          tar czf "../artifact/host-pm-${{ inputs.friendlywrt_version }}.tgz" "$PM_BIN"
 
-        host_pm_filename="host-pm-${{ matrix.VERSION }}.tgz"
-        tar czf ../artifact/${host_pm_filename} "$PM_BIN"
-        echo "host_pm_filename=$host_pm_filename" >> $GITHUB_OUTPUT
+          {
+            echo "friendlywrt_sha=$(git -C friendlywrt rev-parse --short HEAD)"
+            echo "configs_sha=$(git -C configs rev-parse --short HEAD)"
+            echo "device_common_sha=$(git -C device/common rev-parse --short HEAD)"
+            echo "device_plat_sha=$(git -C device/friendlyelec rev-parse --short HEAD)"
+          } > "../artifact/meta-friendlywrt-${{ inputs.friendlywrt_version }}.txt"
 
-    - name: Upload rootfs package
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_token: ${{ secrets.GITHUB_TOKEN }}
-        file: ./artifact/${{ steps.create_rootfs_package.outputs.rootfs_filename }}
-        asset_name: ${{ steps.create_rootfs_package.outputs.rootfs_filename }}
-        tag: ${{ needs.prepare_release.outputs.release_tag }}
-        overwrite: true
-
-    - name: Upload host package-manager bundle
-      if: matrix.SET == 'non-docker'
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_token: ${{ secrets.GITHUB_TOKEN }}
-        file: ./artifact/${{ steps.create_host_pm_package.outputs.host_pm_filename }}
-        asset_name: ${{ steps.create_host_pm_package.outputs.host_pm_filename }}
-        tag: ${{ needs.prepare_release.outputs.release_tag }}
-        overwrite: true
+      - name: Upload intermediate assets to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
+        run: |
+          gh release upload "$RELEASE_TAG" ./artifact/* --clobber --repo "$GITHUB_REPOSITORY"
 
   build_img:
-    needs: [prepare_release,build_friendlywrt]
+    needs: [prepare_release, build_friendlywrt]
     runs-on: ubuntu-22.04
-    if: github.event.repository.owner.id == github.event.sender.id
-
-    strategy:
-      matrix:
-        VERSION: ['25.12', '24.10']
-        CPU: [rk3328, rk3528, rk3399, rk3566, rk3568, rk3576, rk3588]
-        SET: [docker, non-docker]
     steps:
-    - name: Checkout
-      uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-    - name: Initialization environment
-      env:
-        DEBIAN_FRONTEND: noninteractive
-      run: |
-        sudo rm -rf /etc/apt/sources.list.d
-        wget https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
-        sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
-        sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
-        sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
-        sed -i -e 's/^(tar xf fa-toolchain/# (tar xf fa-toolchain/g' install.sh
-        sudo -E bash ./install.sh
-        git config --global user.name 'GitHub Actions'
-        git config --global user.email 'noreply@github.com'
-        git config --global color.ui false
-        git clone https://github.com/friendlyarm/repo
-        sudo -E cp repo/repo /usr/bin/
-        mkdir -p ./artifact
-        sudo swapoff -a || true
-        sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /usr/local/share/boost /opt/ghc 2>/dev/null || true
-        echo "cores: $(nproc)"
+      - name: Initialization environment
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo rm -rf /etc/apt/sources.list.d
+          wget -q https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
+          sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
+          sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
+          sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
+          sed -i -e 's/^(tar xf fa-toolchain/# (tar xf fa-toolchain/g' install.sh
+          sudo -E bash ./install.sh
+          git config --global user.name 'GitHub Actions'
+          git config --global user.email 'noreply@github.com'
+          git config --global color.ui false
+          git clone --depth=1 https://github.com/friendlyarm/repo
+          sudo -E cp repo/repo /usr/bin/
+          mkdir -p ./artifact
+          sudo swapoff -a || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk /usr/local/share/boost /opt/ghc 2>/dev/null || true
+          echo "cores: $(nproc)"
 
-    - name: Download source
-      run: |
-        mkdir project
-        cd project
-        repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests -b master-v${{ matrix.VERSION }} \
-                -m ${{ matrix.CPU }}.xml --repo-url=https://github.com/friendlyarm/repo  --no-clone-bundle
+      - name: Download official FriendlyElec kernel, u-boot, and rkbin
+        run: |
+          mkdir project
+          cd project
+          repo init --depth=1 -u https://github.com/friendlyarm/friendlywrt_manifests \
+            -b "master-v${{ inputs.friendlywrt_version }}" \
+            -m "${{ inputs.cpu }}.xml" \
+            --repo-url=https://github.com/friendlyarm/repo \
+            --no-clone-bundle
 
-        repo sync -c kernel --no-clone-bundle
-        repo sync -c u-boot --no-clone-bundle
-        repo sync -c rkbin --no-clone-bundle
-        repo sync -c configs --no-clone-bundle
-        repo sync -c device/common --no-clone-bundle
-        repo sync -c device/friendlyelec --no-clone-bundle
-        repo sync -c scripts --no-clone-bundle
-        repo sync -c scripts/sd-fuse  --no-clone-bundle
-        repo sync -c toolchain  --no-clone-bundle
+          repo sync -c kernel --no-clone-bundle
+          repo sync -c u-boot --no-clone-bundle
+          repo sync -c rkbin --no-clone-bundle
+          repo sync -c configs --no-clone-bundle
+          repo sync -c device/common --no-clone-bundle
+          repo sync -c device/friendlyelec --no-clone-bundle
+          repo sync -c scripts --no-clone-bundle
+          repo sync -c scripts/sd-fuse --no-clone-bundle
+          repo sync -c toolchain --no-clone-bundle
 
-    - name: Download friendlywrt rootfs (non-docker)
-      if: matrix.SET == 'non-docker'
-      uses: robinraju/release-downloader@v1.6
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        repository: ${{ github.repository }}
-        tag: ${{ needs.prepare_release.outputs.release_tag }}
-        fileName: "rootfs-friendlywrt-${{ matrix.VERSION }}.tgz"
+      - name: Download intermediate assets from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
+        run: |
+          SUFFIX=""
+          [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            -p "rootfs-friendlywrt-${{ inputs.friendlywrt_version }}${SUFFIX}.tgz" \
+            -p "host-pm-${{ inputs.friendlywrt_version }}.tgz" \
+            -p "meta-friendlywrt-${{ inputs.friendlywrt_version }}.txt" \
+            -D . --clobber
 
-    - name: Download friendlywrt rootfs (docker)
-      if: matrix.SET == 'docker'
-      uses: robinraju/release-downloader@v1.6
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        repository: ${{ github.repository }}
-        tag: ${{ needs.prepare_release.outputs.release_tag }}
-        fileName: "rootfs-friendlywrt-${{ matrix.VERSION }}-docker.tgz"
+      - name: Prepare image config
+        id: config
+        run: |
+          cd project
+          case "${{ inputs.cpu }}" in
+            rk3328) MODEL="R2S-R2C-Series" ;;
+            rk3528) MODEL="R28S-Zero2-NEO3Plus-Series" ;;
+            rk3399) MODEL="R4S-Series" ;;
+            rk3568) MODEL="R5S-R5C-Series" ;;
+            rk3566) MODEL="R3S-Series" ;;
+            rk3576) MODEL="M5-R76S-Series" ;;
+            rk3588) MODEL="T6-R6S-R6C-M6-Series" ;;
+            *) echo "unknown cpu: ${{ inputs.cpu }}"; exit 1 ;;
+          esac
+          SUFFIX=""
+          [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
+          IMG_FILE="${MODEL}-FriendlyWrt-${{ inputs.friendlywrt_version }}${SUFFIX}.img"
+          TGZ_FILE="images-${MODEL}-FriendlyWrt-${{ inputs.friendlywrt_version }}${SUFFIX}.tgz"
+          DIST_DIR="friendlywrt$(echo "${{ inputs.friendlywrt_version }}" | awk -F . '{print $1}')${SUFFIX}"
+          CONFIG="rockchip${SUFFIX}"
+          cat > .current_config.mk <<EOL
+          . device/friendlyelec/${{ inputs.cpu }}/base.mk
+          TARGET_IMAGE_DIRNAME=${DIST_DIR}
+          TARGET_FRIENDLYWRT_CONFIG=${CONFIG}
+          TARGET_SD_RAW_FILENAME=${IMG_FILE}
+          EOL
+          echo "img_filename=$IMG_FILE" >> "$GITHUB_OUTPUT"
+          echo "archive_filename=$TGZ_FILE" >> "$GITHUB_OUTPUT"
+          echo "dist_dir=$DIST_DIR" >> "$GITHUB_OUTPUT"
+          echo "suffix=$SUFFIX" >> "$GITHUB_OUTPUT"
+          echo "model=$MODEL" >> "$GITHUB_OUTPUT"
 
-    - name: Download host package-manager bundle
-      uses: robinraju/release-downloader@v1.6
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      with:
-        repository: ${{ github.repository }}
-        tag: ${{ needs.prepare_release.outputs.release_tag }}
-        fileName: "host-pm-${{ matrix.VERSION }}.tgz"
+      - name: Unpack rootfs and host package-manager
+        run: |
+          cd project
+          tar xzf "../rootfs-friendlywrt-${{ inputs.friendlywrt_version }}${{ steps.config.outputs.suffix }}.tgz"
+          tar xzf "../host-pm-${{ inputs.friendlywrt_version }}.tgz"
 
-    - name: Prepare config
-      id: config
-      run: |
-        cd project
-        case ${{ matrix.CPU }} in
-        rk3328)
-          MODEL=R2S-R2C-Series
-          ;;
-        rk3528)
-          MODEL=R28S-Zero2-NEO3Plus-Series
-          ;;
-        rk3399)
-          MODEL=R4S-Series
-          ;;
-        rk3568)
-          MODEL=R5S-R5C-Series
-          ;;
-        rk3566)
-          MODEL=R3S-Series
-          ;;
-        rk3576)
-          MODEL=M5-R76S-Series
-          ;;
-        rk3588)
-          MODEL=T6-R6S-R6C-M6-Series
-          ;;
-        *)
-          echo "unknow cpu"
-          exit 1
-          ;;
-        esac
-        [ "${{ matrix.SET }}" == "docker" ] && SUFFIX="-docker"
-        IMG_FILE=${MODEL}-FriendlyWrt-${{ matrix.VERSION }}${SUFFIX}.img
-        TGZ_FILE=images-${MODEL}-FriendlyWrt-${{ matrix.VERSION }}${SUFFIX}.tgz
-        DIST_DIR=friendlywrt$(echo ${{ matrix.VERSION }}|awk -F . '{print $1}')${SUFFIX}
+      - name: Compile stock official u-boot and kernel (no hardware edits)
+        run: |
+          cd project
+          # Intentionally do NOT run scripts/custome_kernel_config.sh
+          ./build.sh uboot
+          ./build.sh kernel
 
-        CONFIG=rockchip${SUFFIX}
-        cat > .current_config.mk <<EOL
-        . device/friendlyelec/${{ matrix.CPU }}/base.mk
-        TARGET_IMAGE_DIRNAME=${DIST_DIR}
-        TARGET_FRIENDLYWRT_CONFIG=${CONFIG}
-        TARGET_SD_RAW_FILENAME=${IMG_FILE}
-        EOL
+      - name: Build SD image (and optional eFlasher image)
+        run: |
+          cd project
+          ./build.sh sd-img
+          mv "out/${{ steps.config.outputs.img_filename }}" ../artifact/
 
-        echo "img_filename=$IMG_FILE" >> $GITHUB_OUTPUT
-        echo "archive_filename=$TGZ_FILE" >> $GITHUB_OUTPUT
-        echo "dist_dir=$DIST_DIR" >> $GITHUB_OUTPUT
-        echo "suffix=$SUFFIX" >> $GITHUB_OUTPUT
+          if [ "${{ inputs.build_eflasher }}" == "true" ]; then
+            ./build.sh emmc-img
+            mv out/*eflasher*.img ../artifact/ || true
+          fi
 
-    - name: Unpack friendlywrt rootfs
-      run: |
-        cd project
-        SUFFIX="${{ steps.config.outputs.suffix }}"
-        tar xzf "../rootfs-friendlywrt-${{ matrix.VERSION }}${SUFFIX}.tgz"
-
-    - name: Unpack host package-manager bundle
-      run: |
-        cd project
-        tar xzf "../host-pm-${{ matrix.VERSION }}.tgz"
-
-    - name: Compile uboot and kernel
-      run: |
-        cd project
-        ## If you need to modify the kernel configuration, please edit the script below
-        # source ../scripts/custome_kernel_config.sh
-
-        ./build.sh uboot
-        ./build.sh kernel
-
-        ## If you want to compile a driver from source, here is an example
-        # case ${{ matrix.CPU }} in
-        # rk3568)
-        #     ../scripts/3rd/add_r8125.sh
-        #     ;;
-        # esac
-
-    - name: Build sd image
-      id: build_sd_image
-      run: |
-        cd project
-        ./build.sh sd-img
-        mv out/${{ steps.config.outputs.img_filename }} ../artifact/
-
-        # package images-xyz.tgz
-        pushd scripts/sd-fuse/ > /dev/null
-        if [ ! -d "${{ steps.config.outputs.dist_dir }}" ]; then
+          pushd scripts/sd-fuse/ > /dev/null
+          if [ ! -d "${{ steps.config.outputs.dist_dir }}" ]; then
             echo "ERROR: image directory ${{ steps.config.outputs.dist_dir }} not found under scripts/sd-fuse/"
             ls -la
             exit 1
-        fi
-        archive_dir="${{ steps.config.outputs.dist_dir }}-${{ matrix.CPU }}"
-        mv "${{ steps.config.outputs.dist_dir }}" "${archive_dir}"
-        tar czf "${{ steps.config.outputs.archive_filename }}" "${archive_dir}"
-        mv ${{ steps.config.outputs.archive_filename }} ../../../artifact/
-        popd > /dev/null
+          fi
+          archive_dir="${{ steps.config.outputs.dist_dir }}-${{ inputs.cpu }}"
+          mv "${{ steps.config.outputs.dist_dir }}" "${archive_dir}"
+          tar czf "${{ steps.config.outputs.archive_filename }}" "${archive_dir}"
+          mv "${{ steps.config.outputs.archive_filename }}" ../../../artifact/
+          popd > /dev/null
 
-        cd ../artifact/
-        gzip *.img
+          cd ../artifact/
+          gzip *.img
+          sha256sum *.img.gz *.tgz > SHA256SUMS.txt
 
-    - name: Upload images-XYZ.tgz to release
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_token: ${{ secrets.GITHUB_TOKEN }}
-        file: ./artifact/${{ steps.config.outputs.archive_filename }}
-        asset_name: ${{ steps.config.outputs.archive_filename }}
-        tag: ${{ needs.prepare_release.outputs.release_tag }}
-        overwrite: true
+      - name: Upload final images and update release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
+        run: |
+          source "./meta-friendlywrt-${{ inputs.friendlywrt_version }}.txt"
+          KERNEL_SHA="$(git -C project/kernel rev-parse --short HEAD)"
+          UBOOT_SHA="$(git -C project/u-boot rev-parse --short HEAD)"
+          RKBIN_SHA="$(git -C project/rkbin rev-parse --short HEAD)"
 
-    - name: Upload XYZ.img.gz to release
-      uses: svenstaro/upload-release-action@v2
-      with:
-        repo_token: ${{ secrets.GITHUB_TOKEN }}
-        file: ./artifact/${{ steps.config.outputs.img_filename }}.gz
-        asset_name: ${{ steps.config.outputs.img_filename }}.gz
-        tag: ${{ needs.prepare_release.outputs.release_tag }}
-        overwrite: true
+          cat > release-notes.md <<EOF
+          ## FriendlyWrt 官方硬件 + 自定义软件自动构建
+
+          - **型号 / 平台**: \`${{ steps.config.outputs.model }}\` (\`${{ inputs.cpu }}\`)
+          - **FriendlyWrt 版本**: \`v${{ inputs.friendlywrt_version }}\`
+          - **默认后台地址**: \`http://${{ inputs.custom_router_ip }}\`（保留官方网口映射）
+          - **硬件配置策略**: 100% 沿用友善官方 \`u-boot\` / \`rkbin\` / \`kernel\` / DTB / 驱动，未做任何硬件参数修改
+          - **Docker 变体**: \`${{ inputs.include_docker }}\`
+          - **软件开关**: OpenClash=\`${{ inputs.enable_openclash }}\` | AdGuardHome=\`${{ inputs.enable_adguardhome }}\` | Lucky=\`${{ inputs.enable_lucky }}\` | ExtraApps=\`${{ inputs.enable_extra_apps }}\`（不含 Passwall）
+
+          ### 上游源码版本
+          - \`friendlywrt\`: \`${friendlywrt_sha}\`
+          - \`kernel-rockchip\`: \`${KERNEL_SHA}\`
+          - \`uboot-rockchip\`: \`${UBOOT_SHA}\`
+          - \`rkbin\`: \`${RKBIN_SHA}\`
+          - \`configs\`: \`${configs_sha}\`
+
+          ### SHA-256 校验
+          \`\`\`
+          $(cat artifact/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+
+          gh release upload "$RELEASE_TAG" ./artifact/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" --notes-file release-notes.md --repo "$GITHUB_REPOSITORY"
 
   cleanup_intermediate_assets:
     needs: [prepare_release, build_img]
     runs-on: ubuntu-22.04
-    if: github.event.repository.owner.id == github.event.sender.id
     steps:
-    - name: Delete intermediate assets from release
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
-      run: |
-        gh release view "$RELEASE_TAG" \
-          --repo "$GITHUB_REPOSITORY" \
-          --json assets \
-          --jq '.assets[] | select(.name | startswith("rootfs-friendlywrt-") or startswith("host-pm-")) | .name' \
-        | while read -r asset; do
-            [ -z "$asset" ] && continue
-            echo "Deleting asset: $asset"
-            gh release delete-asset "$RELEASE_TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY"
-          done
-
+      - name: Delete intermediate assets from release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare_release.outputs.release_tag }}
+        run: |
+          gh release view "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --json assets \
+            --jq '.assets[] | select(.name | startswith("rootfs-friendlywrt-") or startswith("host-pm-") or startswith("meta-friendlywrt-")) | .name' \
+          | while read -r asset; do
+              [ -z "$asset" ] && continue
+              echo "Deleting intermediate asset: $asset"
+              gh release delete-asset "$RELEASE_TAG" "$asset" --yes --repo "$GITHUB_REPOSITORY"
+            done
