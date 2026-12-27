@@ -32,6 +32,6 @@ git merge friendlywrt-upstream/master
 
 ## 改动文件
 
-- [`.github/workflows/build.yml`](.github/workflows/build.yml)：改为 `workflow_dispatch`，新增软件开关与版本/SHA-256 发布说明
+- [`.github/workflows/build-friendlywrt.yml`](.github/workflows/build-friendlywrt.yml)：改为 `workflow_dispatch`，新增软件开关与版本/SHA-256 发布说明
 - [`scripts/custome_config.sh`](scripts/custome_config.sh)：拉取第三方软件源码、生成 `06-user-custom`、注入 `99-custom.sh` 与 Mihomo/Geo 文件
 - [`files/etc/uci-defaults/99-custom.sh`](files/etc/uci-defaults/99-custom.sh)：仅设 LAN IP、可选 PPPoE、开放 SSH/ttyd
