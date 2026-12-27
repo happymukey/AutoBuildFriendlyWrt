@@ -19,52 +19,133 @@ jobs:
           ref: main
           token: ${{ secrets.WORKFLOW_SYNC_TOKEN || github.token }}
 
-      - name: Check upstream FriendlyWrt patch versions
+      - name: Discover and validate latest FriendlyWrt versions
         id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          URL_TMPL="$(sed -n 's/.*"\(https:[^"]*friendlywrt_configs\/master-v[^"]*\/rockchip\/03-custom\)".*/\1/p' .github/workflows/build-friendlywrt.yml | head -n 1)"
-          if [ -z "$URL_TMPL" ]; then
-            echo "ERROR: Could not extract upstream 03-custom URL template from build-friendlywrt.yml"
-            exit 1
-          fi
-          URL_25="${URL_TMPL//\$\{BRANCH_VER\}/25.12}"
-          URL_24="${URL_TMPL//\$\{BRANCH_VER\}/24.10}"
+          python3 - <<'PYEOF'
+          import json
+          import os
+          import re
+          import time
+          import urllib.error
+          import urllib.request
+          from pathlib import Path
 
-          V25="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$URL_25" \
-            | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
-          V24="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$URL_24" \
-            | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
+          wf_text = Path(".github/workflows/build-friendlywrt.yml").read_text(encoding="utf-8")
+          m_base = re.search(
+              r'"(https://[^"]+)/friendlyarm/friendlywrt_configs/master-v\$\{BRANCH_VER\}/rockchip/03-custom"',
+              wf_text,
+          )
+          if not m_base:
+              raise SystemExit("ERROR: Could not extract raw host base from build-friendlywrt.yml")
+          raw_host = m_base.group(1)
 
-          echo "Fetched upstream versions: v25='${V25}', v24='${V24}'"
-          if ! [[ "$V25" =~ ^25\.12\.[0-9]+$ ]]; then
-            echo "ERROR: Invalid v25 version format: '${V25}'"
-            exit 1
-          fi
-          if ! [[ "$V24" =~ ^24\.10\.[0-9]+$ ]]; then
-            echo "ERROR: Invalid v24 version format: '${V24}'"
-            exit 1
-          fi
+          gh_token = os.environ.get("GH_TOKEN", "").strip()
+          headers = {"User-Agent": "AutoBuildFriendlyWrt-VersionSync"}
+          if gh_token:
+              headers["Authorization"] = f"Bearer {gh_token}"
 
-          echo "v25=${V25}" >> "$GITHUB_OUTPUT"
-          echo "v24=${V24}" >> "$GITHUB_OUTPUT"
+          def fetch_url(url: str, retries: int = 4, delay: int = 3) -> bytes:
+              last_err = None
+              for attempt in range(1, retries + 1):
+                  try:
+                      req = urllib.request.Request(url, headers=headers)
+                      with urllib.request.urlopen(req, timeout=20) as resp:
+                          if resp.status == 200:
+                              return resp.read()
+                  except urllib.error.HTTPError as exc:
+                      if exc.code == 404:
+                          raise
+                      last_err = exc
+                  except Exception as exc:
+                      last_err = exc
+                  if attempt < retries:
+                      time.sleep(delay)
+              raise RuntimeError(f"Failed to fetch {url}: {last_err}")
+
+          api_url = "https://api.github.com/repos/friendlyarm/friendlywrt_manifests/branches?per_page=100"
+          branches_data = json.loads(fetch_url(api_url).decode("utf-8"))
+
+          candidates = []
+          branch_re = re.compile(r"^master-v([0-9]+)\.([0-9]+)$")
+          for item in branches_data:
+              name = item.get("name", "")
+              m = branch_re.match(name)
+              if m:
+                  candidates.append((int(m.group(1)), int(m.group(2)), f"{m.group(1)}.{m.group(2)}", name))
+
+          candidates.sort(key=lambda x: (x[0], x[1]), reverse=True)
+          print(f"Discovered {len(candidates)} candidate master-vX.Y branches: {[c[3] for c in candidates]}")
+
+          ver_re = re.compile(r'^CONFIG_VERSION_NUMBER="([0-9]+\.[0-9]+\.[0-9]+)"', re.MULTILINE)
+          valid_versions = []
+          for major, minor, mm, bname in candidates:
+              if len(valid_versions) >= 2:
+                  break
+              rk3566_url = f"{raw_host}/friendlyarm/friendlywrt_manifests/{bname}/rk3566.xml"
+              cfg_url = f"{raw_host}/friendlyarm/friendlywrt_configs/{bname}/rockchip/03-custom"
+              try:
+                  fetch_url(rk3566_url, retries=3, delay=2)
+              except urllib.error.HTTPError as exc:
+                  if exc.code == 404:
+                      print(f"Skipping {bname}: rk3566.xml not found (HTTP 404)")
+                      continue
+                  print(f"Skipping {bname}: rk3566.xml error ({exc})")
+                  continue
+              except Exception as exc:
+                  print(f"Skipping {bname}: rk3566.xml fetch error ({exc})")
+                  continue
+
+              try:
+                  cfg_text = fetch_url(cfg_url, retries=3, delay=2).decode("utf-8", errors="replace")
+              except Exception as exc:
+                  print(f"Skipping {bname}: 03-custom fetch error ({exc})")
+                  continue
+
+              mv = ver_re.search(cfg_text)
+              if not mv:
+                  print(f"Skipping {bname}: CONFIG_VERSION_NUMBER not found in 03-custom")
+                  continue
+
+              exact_ver = mv.group(1)
+              if not exact_ver.startswith(f"{mm}."):
+                  print(f"Skipping {bname}: version '{exact_ver}' does not start with '{mm}.'")
+                  continue
+
+              print(f"Accepted {bname}: {exact_ver} (rk3566.xml OK)")
+              valid_versions.append(exact_ver)
+
+          if len(valid_versions) < 2:
+              raise SystemExit(f"ERROR: Found fewer than 2 valid FriendlyWrt versions: {valid_versions}")
+
+          v1, v2 = valid_versions[0], valid_versions[1]
+          print(f"Selected latest 2 versions: v1={v1}, v2={v2}")
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as fh:
+                  fh.write(f"v1={v1}\n")
+                  fh.write(f"v2={v2}\n")
+          PYEOF
 
       - name: Update workflow dropdown if changed
         env:
-          V25: ${{ steps.upstream.outputs.v25 }}
-          V24: ${{ steps.upstream.outputs.v24 }}
+          V1: ${{ steps.upstream.outputs.v1 }}
+          V2: ${{ steps.upstream.outputs.v2 }}
         run: |
-          python3 - <<'EOF'
+          python3 - <<'PYEOF'
           import os
           import re
           from pathlib import Path
 
-          v25 = os.environ["V25"]
-          v24 = os.environ["V24"]
+          v1 = os.environ["V1"]
+          v2 = os.environ["V2"]
 
           wf = Path(".github/workflows/build-friendlywrt.yml")
           text = wf.read_text(encoding="utf-8")
 
-          # Match only the friendlywrt_version input block
           block_re = re.compile(
               r"(      friendlywrt_version:\n(?:        .*\n|          - .*\n)+)",
               re.MULTILINE,
@@ -73,48 +154,59 @@ jobs:
           if not match:
               raise SystemExit("ERROR: friendlywrt_version block not found in build-friendlywrt.yml")
 
-          block = match.group(1)
-          new_block = re.sub(r"(default:\s*)'25\.12\.[0-9]+'", rf"\1'{v25}'", block)
-          new_block = re.sub(r"(-\s*)'25\.12\.[0-9]+'", rf"\1'{v25}'", new_block)
-          new_block = re.sub(r"(-\s*)'24\.10\.[0-9]+'", rf"\1'{v24}'", new_block)
+          new_block = (
+              "      friendlywrt_version:\n"
+              '        description: "FriendlyWrt 版本（编译时仍自动核对上游最新小版本）"\n'
+              "        required: true\n"
+              "        type: choice\n"
+              f"        default: '{v1}'\n"
+              "        options:\n"
+              f"          - '{v1}'\n"
+              f"          - '{v2}'\n"
+          )
 
-          if new_block != block:
+          old_block = match.group(1)
+          if new_block != old_block:
               text = text[:match.start(1)] + new_block + text[match.end(1):]
               wf.write_text(text, encoding="utf-8")
-              print(f"Updated {wf} dropdown block -> {v25} / {v24}")
+              print(f"Updated {wf} dropdown block -> {v1} / {v2}")
           else:
-              print(f"No dropdown changes needed in {wf} ({v25} / {v24})")
+              print(f"No dropdown changes needed in {wf} ({v1} / {v2})")
 
           readme = Path("README.md")
           if readme.exists():
               rtext = readme.read_text(encoding="utf-8")
-              new_rtext = re.sub(r"25\.12\.[0-9]+", v25, rtext)
-              new_rtext = re.sub(r"24\.10\.[0-9]+", v24, new_rtext)
+              # Update example version pair in README summary bullets
+              new_rtext = re.sub(
+                  r"`[0-9]+\.[0-9]+\.[0-9]+` / `[0-9]+\.[0-9]+\.[0-9]+`",
+                  f"`{v1}` / `{v2}`",
+                  rtext,
+              )
               if new_rtext != rtext:
                   readme.write_text(new_rtext, encoding="utf-8")
-                  print(f"Updated {readme} version text -> {v25} / {v24}")
+                  print(f"Updated {readme} version text -> {v1} / {v2}")
               else:
                   print(f"No version text changes needed in {readme}")
-          EOF
+          PYEOF
 
       - name: Commit and push if changed
         env:
-          V25: ${{ steps.upstream.outputs.v25 }}
-          V24: ${{ steps.upstream.outputs.v24 }}
+          V1: ${{ steps.upstream.outputs.v1 }}
+          V2: ${{ steps.upstream.outputs.v2 }}
           SYNC_TOKEN: ${{ secrets.WORKFLOW_SYNC_TOKEN }}
         run: |
           if git diff --quiet; then
-            echo "Already up to date (${V25} / ${V24})"
+            echo "Already up to date (${V1} / ${V2})"
             exit 0
           fi
 
           if [ -z "$SYNC_TOKEN" ]; then
-            echo "::notice::Detected new upstream FriendlyWrt versions (${V25} / ${V24}). Configure repository secret WORKFLOW_SYNC_TOKEN (Fine-grained PAT with Contents: Read and write + Workflows: Read and write) to enable automatic commits."
+            echo "::notice::Detected new upstream FriendlyWrt versions (${V1} / ${V2}). Configure repository secret WORKFLOW_SYNC_TOKEN (Fine-grained PAT with Contents: Read and write + Workflows: Read and write) to enable automatic commits."
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add .github/workflows/build-friendlywrt.yml README.md
-          git commit -m "chore(ci): sync FriendlyWrt versions to ${V25} / ${V24}"
+          git commit -m "chore(ci): sync FriendlyWrt versions to ${V1} / ${V2}"
           git push origin main

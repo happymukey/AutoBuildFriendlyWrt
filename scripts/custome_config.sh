@@ -18,6 +18,7 @@ ENABLE_ADGUARDHOME="${ENABLE_ADGUARDHOME:-true}"
 ENABLE_LUCKY="${ENABLE_LUCKY:-true}"
 ENABLE_EXTRA_APPS="${ENABLE_EXTRA_APPS:-true}"
 ENABLE_ALPHA_THEME="${ENABLE_ALPHA_THEME:-true}"
+FAST_BUILD="${FAST_BUILD:-true}"
 ENABLE_PPPOE="${ENABLE_PPPOE:-no}"
 PPPOE_ACCOUNT="${PPPOE_ACCOUNT:-}"
 PPPOE_PASSWORD="${PPPOE_PASSWORD:-}"
@@ -79,6 +80,11 @@ for cfg_dir in configs/rockchip configs/rockchip-docker; do
         done
         # Remove collectd-mod-* lines without touching any kmod-* or kernel lines
         sed -i -E '/^#? ?CONFIG_PACKAGE_collectd-mod-/d' "${cfg_dir}/01-nanopi"
+        if [ "$FAST_BUILD" = "true" ]; then
+            echo "==> Fast build: pruning CONFIG_ALL_KMODS=y and CONFIG_ALL_NONSHARED=y from ${cfg_dir}/01-nanopi..."
+            sed -i -E '/^CONFIG_ALL_KMODS=y$/d' "${cfg_dir}/01-nanopi"
+            sed -i -E '/^CONFIG_ALL_NONSHARED=y$/d' "${cfg_dir}/01-nanopi"
+        fi
     fi
 
     if [ -f "${cfg_dir}/02-luci_lang" ]; then
@@ -94,8 +100,26 @@ for cfg_dir in configs/rockchip configs/rockchip-docker; do
     fi
 done
 
+if [ "$FAST_BUILD" = "true" ] && [ -f "scripts/mk-friendlywrt.sh" ]; then
+    echo "==> Fast build: disabling forced CONFIG_ALL_KMODS=y in scripts/mk-friendlywrt.sh..."
+    sed -i -E 's|^([[:space:]]*)(echo[[:space:]]+CONFIG_ALL_KMODS=y[[:space:]]*>>[[:space:]]*\.config)|\1# \2|' scripts/mk-friendlywrt.sh
+fi
+
 CUSTOM_PKG_DIR="friendlywrt/package/custom"
 mkdir -p "$CUSTOM_PKG_DIR"
+
+pick_immortalwrt_branch() {
+    local repo_url="$1"
+    local fw_ver="$2"
+    local candidate="openwrt-${fw_ver}"
+    if git ls-remote --heads "$repo_url" "$candidate" | grep -q .; then
+        echo "$candidate"
+    elif git ls-remote --heads "$repo_url" "openwrt-25.12" | grep -q .; then
+        echo "openwrt-25.12"
+    else
+        echo "master"
+    fi
+}
 
 # (B) Clone only the required third-party software packages (NO cpufreq / passwall / filemanager / argon-config)
 if [ "$ENABLE_OPENCLASH" = "true" ]; then
@@ -129,9 +153,10 @@ if [ "$ENABLE_EXTRA_APPS" = "true" ]; then
 fi
 
 if [ "${#IMMORTAL_LUCI_APPS[@]}" -gt 0 ]; then
-    echo "==> Sparse-cloning ImmortalWrt LuCI apps (openwrt-25.12): ${IMMORTAL_LUCI_APPS[*]}..."
+    LUCI_BRANCH="$(pick_immortalwrt_branch "https://github.com/immortalwrt/luci.git" "$FW_VERSION")"
+    echo "==> Sparse-cloning ImmortalWrt LuCI apps (${LUCI_BRANCH}): ${IMMORTAL_LUCI_APPS[*]}..."
     rm -rf /tmp/immortalwrt-luci
-    git clone --depth=1 --filter=blob:none --sparse -b openwrt-25.12 \
+    git clone --depth=1 --filter=blob:none --sparse -b "$LUCI_BRANCH" \
         https://github.com/immortalwrt/luci.git /tmp/immortalwrt-luci
     git -C /tmp/immortalwrt-luci sparse-checkout set "${IMMORTAL_LUCI_APPS[@]}"
     for app_path in "${IMMORTAL_LUCI_APPS[@]}"; do
@@ -148,9 +173,10 @@ fi
 
 # Fetch missing userland packages from immortalwrt/packages (openwrt-25.12) via sparse-checkout
 if [ "$ENABLE_EXTRA_APPS" = "true" ]; then
-    echo "==> Sparse-cloning ImmortalWrt packages (openwrt-25.12): net/rtp2httpd net/vlmcsd..."
+    PKG_BRANCH="$(pick_immortalwrt_branch "https://github.com/immortalwrt/packages.git" "$FW_VERSION")"
+    echo "==> Sparse-cloning ImmortalWrt packages (${PKG_BRANCH}): net/rtp2httpd net/vlmcsd..."
     rm -rf /tmp/immortalwrt-packages
-    git clone --depth=1 --filter=blob:none --sparse -b openwrt-25.12 \
+    git clone --depth=1 --filter=blob:none --sparse -b "$PKG_BRANCH" \
         https://github.com/immortalwrt/packages.git /tmp/immortalwrt-packages
     git -C /tmp/immortalwrt-packages sparse-checkout set net/rtp2httpd net/vlmcsd
     for pkg_path in net/rtp2httpd net/vlmcsd; do
@@ -257,6 +283,15 @@ EOF
 # Alpha theme
 CONFIG_PACKAGE_luci-theme-alpha=y
 CONFIG_PACKAGE_luci-app-alpha-config=y
+EOF
+        fi
+
+        if [ "$FAST_BUILD" = "true" ]; then
+            cat <<'EOF'
+# Fast build: disable unselected =m kmods (all =y R3S hardware/app kmods remain intact) & enable ccache
+# CONFIG_ALL_KMODS is not set
+# CONFIG_ALL_NONSHARED is not set
+CONFIG_CCACHE=y
 EOF
         fi
     } > "$out_file"

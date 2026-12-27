@@ -92,6 +92,11 @@ on:
         required: false
         type: boolean
         default: false
+      fast_build:
+        description: "加速构建：关闭未选中的全量 kmod(=m) 并启用 dl/ccache 缓存（不影响 R3S 驱动与已选软件）"
+        required: false
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -154,6 +159,7 @@ jobs:
           sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
           sed -i -e 's/^(tar xf fa-toolchain/# (tar xf fa-toolchain/g' install.sh
           sudo -E bash ./install.sh
+          sudo apt-get install -y ccache
           git config --global user.name 'GitHub Actions'
           git config --global user.email 'noreply@github.com'
           git config --global color.ui false
@@ -190,6 +196,7 @@ jobs:
           ENABLE_LUCKY: ${{ inputs.enable_lucky }}
           ENABLE_EXTRA_APPS: ${{ inputs.enable_extra_apps }}
           ENABLE_ALPHA_THEME: ${{ inputs.enable_alpha_theme }}
+          FAST_BUILD: ${{ inputs.fast_build }}
           ENABLE_PPPOE: ${{ inputs.enable_pppoe }}
           PPPOE_ACCOUNT: ${{ inputs.pppoe_account }}
           PPPOE_PASSWORD: ${{ inputs.pppoe_password }}
@@ -234,7 +241,11 @@ jobs:
             fi
           }
           MISSING=0
-          [ "${{ inputs.enable_openclash }}" = "true" ] && check_pkg luci-app-openclash
+          if [ "${{ inputs.enable_openclash }}" = "true" ]; then
+            check_pkg luci-app-openclash
+            check_pkg kmod-tun
+            check_pkg kmod-nft-tproxy
+          fi
           if [ "${{ inputs.enable_adguardhome }}" = "true" ]; then
             check_pkg adguardhome
             check_pkg luci-app-adguardhome
@@ -244,9 +255,23 @@ jobs:
             check_pkg luci-app-lucky
           fi
           if [ "${{ inputs.enable_extra_apps }}" = "true" ]; then
-            for p in rtp2httpd luci-app-rtp2httpd vlmcsd luci-app-vlmcsd luci-app-openvpn-server; do
+            for p in rtp2httpd luci-app-rtp2httpd vlmcsd luci-app-vlmcsd luci-app-openvpn-server kmod-wireguard; do
               check_pkg "$p"
             done
+          fi
+          if [ "${{ inputs.fast_build }}" = "true" ]; then
+            if grep -qx "CONFIG_CCACHE=y" "$CFG"; then
+              echo "  [OK] CONFIG_CCACHE=y"
+            else
+              echo "  [MISSING] CONFIG_CCACHE=y"
+              MISSING=1
+            fi
+            if grep -qx "CONFIG_ALL_KMODS=y" "$CFG"; then
+              echo "  [ERROR] CONFIG_ALL_KMODS=y should be disabled in fast_build mode"
+              exit 1
+            else
+              echo "  [OK] CONFIG_ALL_KMODS is disabled"
+            fi
           fi
           if [ "${{ inputs.enable_alpha_theme }}" = "true" ]; then
             check_pkg luci-theme-alpha
@@ -260,6 +285,17 @@ jobs:
             echo "ERROR: One or more required packages were silently dropped from $CFG"
             exit 1
           fi
+
+      - name: Restore dl and ccache
+        if: inputs.fast_build
+        uses: actions/cache@v4
+        with:
+          path: |
+            project/friendlywrt/dl
+            project/friendlywrt/.ccache
+          key: fw-${{ inputs.cpu }}-${{ needs.prepare_release.outputs.branch_version }}-fast-${{ github.run_id }}
+          restore-keys: |
+            fw-${{ inputs.cpu }}-${{ needs.prepare_release.outputs.branch_version }}-fast-
 
       - name: Download packages
         run: |
@@ -275,6 +311,12 @@ jobs:
             echo "::warning::parallel build failed, running single-threaded diagnostic (timeout 20m) with V=s"
             timeout 20m make -j1 V=s
           fi
+          if [ "${{ inputs.fast_build }}" = "true" ]; then
+            if [ -d .ccache ] && command -v ccache >/dev/null 2>&1; then
+              CCACHE_DIR="$PWD/.ccache" ccache -M 3G
+              CCACHE_DIR="$PWD/.ccache" ccache -s || true
+            fi
+          fi
 
       - name: Package rootfs, host-pm, and source metadata
         run: |
@@ -283,6 +325,7 @@ jobs:
           SUFFIX=""
           [ "${{ inputs.include_docker }}" == "yes" ] && SUFFIX="-docker"
           rootfs_filename="rootfs-friendlywrt-${{ needs.prepare_release.outputs.branch_version }}${SUFFIX}.tgz"
+          mkdir -p "${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}"
           tar czf "../artifact/${rootfs_filename}" "${FRIENDLYWRT_SRC}/${FRIENDLYWRT_ROOTFS}" \
             "${FRIENDLYWRT_SRC}/${FRIENDLYWRT_PACKAGE_DIR}"
 
@@ -483,7 +526,7 @@ jobs:
           - **/overlay (userdata) 分区**: \`${{ inputs.overlay_size_mb }} MiB\`（SD 镜像总大小 \`${{ steps.config.outputs.sd_img_mb }} MB\`，\`/opt\` 首次开机自动扩容占满剩余空间）
           - **硬件配置策略**: 100% 沿用友善官方 \`u-boot\` / \`rkbin\` / \`kernel\` / DTB / 驱动，未做任何硬件参数修改
           - **Docker 变体**: \`${{ inputs.include_docker }}\`
-          - **软件开关**: OpenClash=\`${{ inputs.enable_openclash }}\` | AdGuardHome=\`${{ inputs.enable_adguardhome }}\` | Lucky=\`${{ inputs.enable_lucky }}\` | ExtraApps=\`${{ inputs.enable_extra_apps }}\` | AlphaTheme=\`${{ inputs.enable_alpha_theme }}\`（不含 Passwall）
+          - **软件开关**: OpenClash=\`${{ inputs.enable_openclash }}\` | AdGuardHome=\`${{ inputs.enable_adguardhome }}\` | Lucky=\`${{ inputs.enable_lucky }}\` | ExtraApps=\`${{ inputs.enable_extra_apps }}\` | AlphaTheme=\`${{ inputs.enable_alpha_theme }}\` | FastBuild=\`${{ inputs.fast_build }}\`（不含 Passwall）
 
           ### 上游源码版本
           - \`friendlywrt\`: \`${friendlywrt_sha}\`

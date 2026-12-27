@@ -31,11 +31,12 @@
 GitHub → **Actions** → **Build FriendlyWrt (Official Hardware + Custom Software)** → **Run workflow**（默认值已匹配 NanoPi R3S）。
 
 - **`overlay_size_mb` 输入项**：默认 `5120` MiB（`5 GiB`），可选 `10240` / `8192` / `4096` / `2048` / `1536`；构建时会自动按需放大 `TARGET_SD_IMAGESIZE`，`/opt` 仍会在首次开机自动扩容占满 TF/eMMC 剩余空间。
+- **`fast_build` 加速开关（默认开启）**：关闭未选中的全量 `=m` kmod（`CONFIG_ALL_KMODS` / `CONFIG_ALL_NONSHARED`，不影响 R3S 驱动与已选软件的 `=y` kmod），并启用 `dl/` 与 `.ccache` 缓存以大幅缩短编译时间。
 - **具体小版本号显示与自动核对**：`friendlywrt_version` 下拉框直接显示 `25.12.5` / `24.10.4`，工作流自动提取前两段映射到上游 `master-v25.12` / `master-v24.10` 分支，并在构建时实时核对上游 `rockchip/03-custom` 中的 `CONFIG_VERSION_NUMBER`（用于 Release 标题、tag、最终镜像文件名及说明）。
 
 ## 自动同步 FriendlyWrt 小版本号
 
-仓库内置 [`sync-friendlywrt-versions.yml`](.github/workflows/sync-friendlywrt-versions.yml)（**Sync FriendlyWrt Patch Versions**），每天北京时间 `11:00`（UTC `03:00`）自动检查上游 `master-v25.12` 与 `master-v24.10` 的 `CONFIG_VERSION_NUMBER`，并同步更新 `Run workflow` 下拉框及本 README 中的版本号文字。
+仓库内置 [`sync-friendlywrt-versions.yml`](.github/workflows/sync-friendlywrt-versions.yml)（**Sync FriendlyWrt Patch Versions**），每天北京时间 `11:00`（UTC `03:00`）通过 GitHub API 自动发现最新 `master-vX.Y` 分支（含未来 `v26+` 大版本），校验 `rk3566.xml` 存在且 `rockchip/03-custom` 中的 `CONFIG_VERSION_NUMBER` 合法后，取最新 2 个版本同步更新 `Run workflow` 下拉框及本 README 中的示例版本号。
 
 如需开启自动提交推送，请在仓库 **Settings → Secrets and variables → Actions** 中新增 Secret `WORKFLOW_SYNC_TOKEN`（Fine-grained PAT，仅授权本仓库），所需最小权限：
 - `Contents`: `Read and write`
