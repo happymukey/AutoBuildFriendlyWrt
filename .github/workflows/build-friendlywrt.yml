@@ -28,6 +28,18 @@ on:
         description: "管理后台 LAN IP（旁路由默认 eth0→br-lan，eth1→IPTV；启用 PPPoE 时保留官方映射）"
         required: true
         default: '192.168.2.254'
+      overlay_size_mb:
+        description: "/overlay (userdata) 分区大小 (MiB，默认 5120 = 5G)"
+        required: true
+        type: choice
+        default: '5120'
+        options:
+          - '10240'
+          - '8192'
+          - '5120'
+          - '4096'
+          - '2048'
+          - '1536'
       include_docker:
         description: "是否使用官方 docker 配置变体"
         required: true
@@ -80,16 +92,6 @@ on:
         required: false
         type: boolean
         default: false
-      overlay_size_mb:
-        description: "/overlay (userdata) 分区大小 (MiB，默认 5120 = 5G)"
-        required: true
-        type: choice
-        default: '5120'
-        options:
-          - '5120'
-          - '4096'
-          - '2048'
-          - '1536'
 
 permissions:
   contents: write
