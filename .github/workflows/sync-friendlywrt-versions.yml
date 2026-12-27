@@ -1,0 +1,120 @@
+name: Sync FriendlyWrt Patch Versions
+
+on:
+  schedule:
+    - cron: '0 3 * * *' # 每天北京时间 11:00
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  sync_versions:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          token: ${{ secrets.WORKFLOW_SYNC_TOKEN || github.token }}
+
+      - name: Check upstream FriendlyWrt patch versions
+        id: upstream
+        run: |
+          URL_TMPL="$(sed -n 's/.*"\(https:[^"]*friendlywrt_configs\/master-v[^"]*\/rockchip\/03-custom\)".*/\1/p' .github/workflows/build-friendlywrt.yml | head -n 1)"
+          if [ -z "$URL_TMPL" ]; then
+            echo "ERROR: Could not extract upstream 03-custom URL template from build-friendlywrt.yml"
+            exit 1
+          fi
+          URL_25="${URL_TMPL//\$\{BRANCH_VER\}/25.12}"
+          URL_24="${URL_TMPL//\$\{BRANCH_VER\}/24.10}"
+
+          V25="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$URL_25" \
+            | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
+          V24="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "$URL_24" \
+            | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
+
+          echo "Fetched upstream versions: v25='${V25}', v24='${V24}'"
+          if ! [[ "$V25" =~ ^25\.12\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid v25 version format: '${V25}'"
+            exit 1
+          fi
+          if ! [[ "$V24" =~ ^24\.10\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid v24 version format: '${V24}'"
+            exit 1
+          fi
+
+          echo "v25=${V25}" >> "$GITHUB_OUTPUT"
+          echo "v24=${V24}" >> "$GITHUB_OUTPUT"
+
+      - name: Update workflow dropdown if changed
+        env:
+          V25: ${{ steps.upstream.outputs.v25 }}
+          V24: ${{ steps.upstream.outputs.v24 }}
+        run: |
+          python3 - <<'EOF'
+          import os
+          import re
+          from pathlib import Path
+
+          v25 = os.environ["V25"]
+          v24 = os.environ["V24"]
+
+          wf = Path(".github/workflows/build-friendlywrt.yml")
+          text = wf.read_text(encoding="utf-8")
+
+          # Match only the friendlywrt_version input block
+          block_re = re.compile(
+              r"(      friendlywrt_version:\n(?:        .*\n|          - .*\n)+)",
+              re.MULTILINE,
+          )
+          match = block_re.search(text)
+          if not match:
+              raise SystemExit("ERROR: friendlywrt_version block not found in build-friendlywrt.yml")
+
+          block = match.group(1)
+          new_block = re.sub(r"(default:\s*)'25\.12\.[0-9]+'", rf"\1'{v25}'", block)
+          new_block = re.sub(r"(-\s*)'25\.12\.[0-9]+'", rf"\1'{v25}'", new_block)
+          new_block = re.sub(r"(-\s*)'24\.10\.[0-9]+'", rf"\1'{v24}'", new_block)
+
+          if new_block != block:
+              text = text[:match.start(1)] + new_block + text[match.end(1):]
+              wf.write_text(text, encoding="utf-8")
+              print(f"Updated {wf} dropdown block -> {v25} / {v24}")
+          else:
+              print(f"No dropdown changes needed in {wf} ({v25} / {v24})")
+
+          readme = Path("README.md")
+          if readme.exists():
+              rtext = readme.read_text(encoding="utf-8")
+              new_rtext = re.sub(r"25\.12\.[0-9]+", v25, rtext)
+              new_rtext = re.sub(r"24\.10\.[0-9]+", v24, new_rtext)
+              if new_rtext != rtext:
+                  readme.write_text(new_rtext, encoding="utf-8")
+                  print(f"Updated {readme} version text -> {v25} / {v24}")
+              else:
+                  print(f"No version text changes needed in {readme}")
+          EOF
+
+      - name: Commit and push if changed
+        env:
+          V25: ${{ steps.upstream.outputs.v25 }}
+          V24: ${{ steps.upstream.outputs.v24 }}
+          SYNC_TOKEN: ${{ secrets.WORKFLOW_SYNC_TOKEN }}
+        run: |
+          if git diff --quiet; then
+            echo "Already up to date (${V25} / ${V24})"
+            exit 0
+          fi
+
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::notice::Detected new upstream FriendlyWrt versions (${V25} / ${V24}). Configure repository secret WORKFLOW_SYNC_TOKEN (Fine-grained PAT with Contents: Read and write + Workflows: Read and write) to enable automatic commits."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/build-friendlywrt.yml README.md
+          git commit -m "chore(ci): sync FriendlyWrt versions to ${V25} / ${V24}"
+          git push origin main
