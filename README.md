@@ -30,6 +30,8 @@
 
 GitHub → **Actions** → **Build FriendlyWrt (Official Hardware + Custom Software)** → **Run workflow**（默认值已匹配 NanoPi R3S）。
 
+- **`overlay_size_mb` 输入项**：默认 `5120` MiB（`5 GiB`），可选 `4096` / `2048` / `1536`；构建时会自动按需放大 `TARGET_SD_IMAGESIZE`，`/opt` 仍会在首次开机自动扩容占满 TF/eMMC 剩余空间。
+
 ## 如何同步上游更新
 
 ```bash

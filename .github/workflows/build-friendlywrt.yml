@@ -80,6 +80,16 @@ on:
         required: false
         type: boolean
         default: false
+      overlay_size_mb:
+        description: "/overlay (userdata) 分区大小 (MiB，默认 5120 = 5G)"
+        required: true
+        type: choice
+        default: '5120'
+        options:
+          - '5120'
+          - '4096'
+          - '2048'
+          - '1536'
 
 permissions:
   contents: write
@@ -380,12 +390,22 @@ jobs:
           TGZ_FILE="images-${MODEL}-FriendlyWrt-${{ inputs.friendlywrt_version }}${SUFFIX}.tgz"
           DIST_DIR="friendlywrt$(echo "${{ inputs.friendlywrt_version }}" | awk -F . '{print $1}')${SUFFIX}"
           CONFIG="rockchip${SUFFIX}"
+          BASE_ROOTFS_MB="$(bash -c '. device/friendlyelec/${{ inputs.cpu }}/base.mk && echo "${TARGET_ROOTFS_PARTSIZE:-1280}"')"
+          BASE_SD_MB="$(bash -c '. device/friendlyelec/${{ inputs.cpu }}/base.mk && echo "${TARGET_SD_IMAGESIZE:-3584}"')"
+          OVERLAY_MB="${{ inputs.overlay_size_mb }}"
+          MIN_SD_MB=$(( (BASE_ROOTFS_MB + OVERLAY_MB) * 105 / 100 + 900 ))
+          SD_IMG_MB=$(( MIN_SD_MB > BASE_SD_MB ? MIN_SD_MB : BASE_SD_MB ))
+          echo "==> Partition sizing: rootfs=${BASE_ROOTFS_MB} MiB, overlay(userdata)=${OVERLAY_MB} MiB, sd_raw=${SD_IMG_MB} MB (base=${BASE_SD_MB} MB)"
           cat > .current_config.mk <<EOL
           . device/friendlyelec/${{ inputs.cpu }}/base.mk
+          TARGET_USERDATA_PARTSIZE=${OVERLAY_MB}
+          TARGET_SD_IMAGESIZE=${SD_IMG_MB}
           TARGET_IMAGE_DIRNAME=${DIST_DIR}
           TARGET_FRIENDLYWRT_CONFIG=${CONFIG}
           TARGET_SD_RAW_FILENAME=${IMG_FILE}
           EOL
+          echo "overlay_mb=$OVERLAY_MB" >> "$GITHUB_OUTPUT"
+          echo "sd_img_mb=$SD_IMG_MB" >> "$GITHUB_OUTPUT"
           echo "img_filename=$IMG_FILE" >> "$GITHUB_OUTPUT"
           echo "archive_filename=$TGZ_FILE" >> "$GITHUB_OUTPUT"
           echo "dist_dir=$DIST_DIR" >> "$GITHUB_OUTPUT"
@@ -409,6 +429,7 @@ jobs:
         run: |
           cd project
           ./build.sh sd-img
+          grep -E 'CMDLINE:|userdata|opt' "scripts/sd-fuse/${{ steps.config.outputs.dist_dir }}/parameter.txt" || true
           mv "out/${{ steps.config.outputs.img_filename }}" ../artifact/
 
           if [ "${{ inputs.build_eflasher }}" == "true" ]; then
@@ -447,10 +468,11 @@ jobs:
 
           - **型号 / 平台**: \`${{ steps.config.outputs.model }}\` (\`${{ inputs.cpu }}\`)
           - **FriendlyWrt 版本**: \`v${{ inputs.friendlywrt_version }}\`
-          - **默认后台地址**: \`http://${{ inputs.custom_router_ip }}\`（保留官方网口映射）
+          - **默认后台地址**: \`http://${{ inputs.custom_router_ip }}\`（旁路由默认 eth0→br-lan，eth1→IPTV；启用 PPPoE 时保留官方映射）
+          - **/overlay (userdata) 分区**: \`${{ inputs.overlay_size_mb }} MiB\`（SD 镜像总大小 \`${{ steps.config.outputs.sd_img_mb }} MB\`，\`/opt\` 首次开机自动扩容占满剩余空间）
           - **硬件配置策略**: 100% 沿用友善官方 \`u-boot\` / \`rkbin\` / \`kernel\` / DTB / 驱动，未做任何硬件参数修改
           - **Docker 变体**: \`${{ inputs.include_docker }}\`
-          - **软件开关**: OpenClash=\`${{ inputs.enable_openclash }}\` | AdGuardHome=\`${{ inputs.enable_adguardhome }}\` | Lucky=\`${{ inputs.enable_lucky }}\` | ExtraApps=\`${{ inputs.enable_extra_apps }}\`（不含 Passwall）
+          - **软件开关**: OpenClash=\`${{ inputs.enable_openclash }}\` | AdGuardHome=\`${{ inputs.enable_adguardhome }}\` | Lucky=\`${{ inputs.enable_lucky }}\` | ExtraApps=\`${{ inputs.enable_extra_apps }}\` | AlphaTheme=\`${{ inputs.enable_alpha_theme }}\`（不含 Passwall）
 
           ### 上游源码版本
           - \`friendlywrt\`: \`${friendlywrt_sha}\`
