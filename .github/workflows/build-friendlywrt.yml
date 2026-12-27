@@ -115,7 +115,7 @@ jobs:
       - name: Get release tag
         id: release_tag
         run: |
-          EXACT_VER="$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/friendlyarm/friendlywrt_configs/master-v${{ inputs.friendlywrt_version }}/rockchip/03-custom" 2>/dev/null | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
+          EXACT_VER="$(curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://raw.githubusercontent.com/friendlyarm/friendlywrt_configs/master-v${{ inputs.friendlywrt_version }}/rockchip/03-custom" 2>/dev/null | sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' | head -n 1 || true)"
           [ -n "$EXACT_VER" ] || EXACT_VER="${{ inputs.friendlywrt_version }}"
           echo "exact_version=$EXACT_VER" >> "$GITHUB_OUTPUT"
           release_tag="FriendlyWrt-${{ inputs.cpu }}-${EXACT_VER}-$(date +%Y%m%d-%H%M)"
@@ -145,7 +145,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo rm -rf /etc/apt/sources.list.d
-          wget -q https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh -o install.sh
           sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
           sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
           sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
@@ -328,7 +328,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo rm -rf /etc/apt/sources.list.d
-          wget -q https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://raw.githubusercontent.com/friendlyarm/build-env-on-ubuntu-bionic/master/install.sh -o install.sh
           sed -i -e 's/^apt-get -y install openjdk-8-jdk/# apt-get -y install openjdk-8-jdk/g' install.sh
           sed -i -e 's/^\[ -d fa-toolchain \]/# [ -d fa-toolchain ]/g' install.sh
           sed -i -e 's/^(cat fa-toolchain/# (cat fa-toolchain/g' install.sh
