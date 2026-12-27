@@ -10,21 +10,94 @@ for cfg in configs/rockchip/01-nanopi configs/rockchip-docker/01-nanopi; do
     fi
 done
 
-# Software-only customization flags (all hardware/kernel/U-Boot configs remain stock)
+# Software-only customization flags (all hardware/kernel/U-Boot/DTS/kmod configs remain stock)
 FW_VERSION="${FRIENDLYWRT_VERSION:-25.12}"
 ROUTER_IP="${CUSTOM_ROUTER_IP:-192.168.2.254}"
 ENABLE_OPENCLASH="${ENABLE_OPENCLASH:-true}"
 ENABLE_ADGUARDHOME="${ENABLE_ADGUARDHOME:-true}"
 ENABLE_LUCKY="${ENABLE_LUCKY:-true}"
 ENABLE_EXTRA_APPS="${ENABLE_EXTRA_APPS:-true}"
+ENABLE_ALPHA_THEME="${ENABLE_ALPHA_THEME:-true}"
 ENABLE_PPPOE="${ENABLE_PPPOE:-no}"
 PPPOE_ACCOUNT="${PPPOE_ACCOUNT:-}"
 PPPOE_PASSWORD="${PPPOE_PASSWORD:-}"
 
+# (A) Prune unused FriendlyWrt default userspace packages (NEVER touch kmod-*, CONFIG_ALL_KMODS, CONFIG_TARGET_*, 05-wifi)
+PRUNE_PKGS=(
+    adblock
+    aria2
+    aria2-openssl
+    collectd
+    ddns-scripts
+    ddns-scripts-services
+    hd-idle
+    minidlna
+    miniupnpd
+    miniupnpd-nftables
+    nlbwmon
+    samba4-libs
+    samba4-server
+    smartdns
+    sqm-scripts
+    vsftpd
+    watchcat
+    luci-app-adblock
+    luci-app-aria2
+    luci-app-commands
+    luci-app-ddns
+    luci-app-hd-idle
+    luci-app-minidlna
+    luci-app-nlbwmon
+    luci-app-samba4
+    luci-app-smartdns
+    luci-app-sqm
+    luci-app-statistics
+    luci-app-upnp
+    luci-app-watchcat
+    luci-theme-material
+    luci-theme-openwrt-2020
+)
+
+# Additional packages explicitly disabled in 06-user-custom
+EXPLICIT_DISABLE_PKGS=(
+    "${PRUNE_PKGS[@]}"
+    cpufreq
+    luci-app-cpufreq
+    luci-app-passwall
+    luci-app-filemanager
+    luci-app-argon-config
+)
+
+for cfg_dir in configs/rockchip configs/rockchip-docker; do
+    [ -d "$cfg_dir" ] || continue
+
+    if [ -f "${cfg_dir}/01-nanopi" ]; then
+        echo "==> Pruning unused userspace packages from ${cfg_dir}/01-nanopi..."
+        for pkg in "${PRUNE_PKGS[@]}"; do
+            sed -i -E "/^CONFIG_PACKAGE_${pkg}(=y| is not set)?$/d" "${cfg_dir}/01-nanopi"
+            sed -i -E "/^# CONFIG_PACKAGE_${pkg} is not set$/d" "${cfg_dir}/01-nanopi"
+        done
+        # Remove collectd-mod-* lines without touching any kmod-* or kernel lines
+        sed -i -E '/^#? ?CONFIG_PACKAGE_collectd-mod-/d' "${cfg_dir}/01-nanopi"
+    fi
+
+    if [ -f "${cfg_dir}/02-luci_lang" ]; then
+        echo "==> Keeping only zh_Hans and en in ${cfg_dir}/02-luci_lang..."
+        sed -i -E '/^CONFIG_LUCI_LANG_/ { /zh_Hans=y$/! { /en=y$/! d } }' "${cfg_dir}/02-luci_lang"
+    fi
+
+    if [ -f "${cfg_dir}/03-custom" ]; then
+        echo "==> Pruning diskman and smartmontools from ${cfg_dir}/03-custom..."
+        sed -i -E '/^#? ?CONFIG_PACKAGE_luci-app-diskman/d' "${cfg_dir}/03-custom"
+        sed -i -E '/^#? ?CONFIG_PACKAGE_luci-i18n-diskman-zh-cn/d' "${cfg_dir}/03-custom"
+        sed -i -E '/^#? ?CONFIG_PACKAGE_smartmontools(=y| is not set)?$/d' "${cfg_dir}/03-custom"
+    fi
+done
+
 CUSTOM_PKG_DIR="friendlywrt/package/custom"
 mkdir -p "$CUSTOM_PKG_DIR"
 
-# Clone third-party software packages (NO passwall)
+# (B) Clone only the required third-party software packages (NO cpufreq / passwall / filemanager / argon-config)
 if [ "$ENABLE_OPENCLASH" = "true" ]; then
     echo "==> Cloning luci-app-openclash (vernesong/OpenClash master)..."
     rm -rf /tmp/openclash-src "$CUSTOM_PKG_DIR/luci-app-openclash"
@@ -34,7 +107,7 @@ if [ "$ENABLE_OPENCLASH" = "true" ]; then
 fi
 
 if [ "$ENABLE_LUCKY" = "true" ]; then
-    echo "==> Cloning lucky + luci-app-lucky (gdy666/luci-app-lucky main)..."
+    echo "==> Cloning lucky + luci-app-lucky (gdy666/luci-app-lucky main, v3.x)..."
     rm -rf /tmp/lucky-src "$CUSTOM_PKG_DIR/lucky" "$CUSTOM_PKG_DIR/luci-app-lucky"
     git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git /tmp/lucky-src
     cp -a /tmp/lucky-src/lucky "$CUSTOM_PKG_DIR/lucky"
@@ -42,50 +115,74 @@ if [ "$ENABLE_LUCKY" = "true" ]; then
     rm -rf /tmp/lucky-src
 fi
 
-# Generate software selection fragment (06-user-custom) without touching 01-nanopi hardware flags
+# Fetch missing LuCI apps from immortalwrt/luci (openwrt-25.12) via sparse-checkout
+IMMORTAL_LUCI_APPS=()
+if [ "$ENABLE_ADGUARDHOME" = "true" ]; then
+    IMMORTAL_LUCI_APPS+=("applications/luci-app-adguardhome")
+fi
+if [ "$ENABLE_EXTRA_APPS" = "true" ]; then
+    IMMORTAL_LUCI_APPS+=(
+        "applications/luci-app-rtp2httpd"
+        "applications/luci-app-vlmcsd"
+        "applications/luci-app-openvpn-server"
+    )
+fi
+
+if [ "${#IMMORTAL_LUCI_APPS[@]}" -gt 0 ]; then
+    echo "==> Sparse-cloning ImmortalWrt LuCI apps (openwrt-25.12): ${IMMORTAL_LUCI_APPS[*]}..."
+    rm -rf /tmp/immortalwrt-luci
+    git clone --depth=1 --filter=blob:none --sparse -b openwrt-25.12 \
+        https://github.com/immortalwrt/luci.git /tmp/immortalwrt-luci
+    git -C /tmp/immortalwrt-luci sparse-checkout set "${IMMORTAL_LUCI_APPS[@]}"
+    for app_path in "${IMMORTAL_LUCI_APPS[@]}"; do
+        app_name="$(basename "$app_path")"
+        rm -rf "${CUSTOM_PKG_DIR}/${app_name}"
+        cp -a "/tmp/immortalwrt-luci/${app_path}" "${CUSTOM_PKG_DIR}/${app_name}"
+        if [ -f "${CUSTOM_PKG_DIR}/${app_name}/Makefile" ]; then
+            sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' \
+                "${CUSTOM_PKG_DIR}/${app_name}/Makefile"
+        fi
+    done
+    rm -rf /tmp/immortalwrt-luci
+fi
+
+# Fetch missing userland packages from immortalwrt/packages (openwrt-25.12) via sparse-checkout
+if [ "$ENABLE_EXTRA_APPS" = "true" ]; then
+    echo "==> Sparse-cloning ImmortalWrt packages (openwrt-25.12): net/rtp2httpd net/vlmcsd..."
+    rm -rf /tmp/immortalwrt-packages
+    git clone --depth=1 --filter=blob:none --sparse -b openwrt-25.12 \
+        https://github.com/immortalwrt/packages.git /tmp/immortalwrt-packages
+    git -C /tmp/immortalwrt-packages sparse-checkout set net/rtp2httpd net/vlmcsd
+    for pkg_path in net/rtp2httpd net/vlmcsd; do
+        pkg_name="$(basename "$pkg_path")"
+        rm -rf "${CUSTOM_PKG_DIR}/${pkg_name}"
+        cp -a "/tmp/immortalwrt-packages/${pkg_path}" "${CUSTOM_PKG_DIR}/${pkg_name}"
+    done
+    rm -rf /tmp/immortalwrt-packages
+fi
+
+if [ "$ENABLE_ALPHA_THEME" = "true" ]; then
+    echo "==> Cloning luci-theme-alpha and luci-app-alpha-config..."
+    rm -rf "$CUSTOM_PKG_DIR/luci-theme-alpha" "$CUSTOM_PKG_DIR/luci-app-alpha-config"
+    git clone --depth=1 https://github.com/derisamedia/luci-theme-alpha.git "$CUSTOM_PKG_DIR/luci-theme-alpha"
+    git clone --depth=1 https://github.com/animegasan/luci-app-alpha-config.git "$CUSTOM_PKG_DIR/luci-app-alpha-config"
+fi
+
+# (C) Generate software selection fragment (06-user-custom) without touching hardware/kernel/kmod flags
 write_user_config() {
     local out_file="$1"
     {
         echo "# Generated by scripts/custome_config.sh (software-only selection)"
-        if [ "$ENABLE_EXTRA_APPS" = "true" ]; then
-            cat <<'EOF'
-CONFIG_PACKAGE_curl=y
-CONFIG_PACKAGE_bash=y
-CONFIG_PACKAGE_ip-full=y
-CONFIG_PACKAGE_unzip=y
-CONFIG_PACKAGE_openssh-sftp-server=y
-CONFIG_PACKAGE_rclone=y
-CONFIG_PACKAGE_wireguard-tools=y
-CONFIG_PACKAGE_luci-proto-wireguard=y
-CONFIG_PACKAGE_openvpn-openssl=y
-CONFIG_PACKAGE_ruby=y
-CONFIG_PACKAGE_ruby-yaml=y
-CONFIG_PACKAGE_libuci-lua=y
-CONFIG_PACKAGE_luci-compat=y
-CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
-CONFIG_PACKAGE_luci-app-ttyd=y
-CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
-CONFIG_PACKAGE_kmod-tun=y
-CONFIG_PACKAGE_kmod-inet-diag=y
-CONFIG_PACKAGE_kmod-nft-tproxy=y
-EOF
-            if [ "${FW_VERSION%%.*}" -ge 25 ]; then
-                echo "CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y"
-            else
-                echo "CONFIG_PACKAGE_luci-i18n-opkg-zh-cn=y"
-            fi
-        fi
-
-        if [ "$ENABLE_ADGUARDHOME" = "true" ]; then
-            cat <<'EOF'
-CONFIG_PACKAGE_adguardhome=y
-CONFIG_PACKAGE_luci-app-adguardhome=y
-CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
-EOF
-        fi
+        echo "# Explicitly disabled default/unused packages"
+        for pkg in "${EXPLICIT_DISABLE_PKGS[@]}"; do
+            echo "# CONFIG_PACKAGE_${pkg} is not set"
+        done
 
         if [ "$ENABLE_OPENCLASH" = "true" ]; then
             cat <<'EOF'
+# OpenClash + Mihomo Smart dependencies
+# CONFIG_PACKAGE_dnsmasq is not set
+CONFIG_PACKAGE_dnsmasq-full=y
 CONFIG_PACKAGE_luci-app-openclash=y
 CONFIG_PACKAGE_luci-compat=y
 CONFIG_PACKAGE_kmod-tun=y
@@ -97,15 +194,69 @@ CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_curl=y
 CONFIG_PACKAGE_ip-full=y
 CONFIG_PACKAGE_unzip=y
+CONFIG_PACKAGE_ca-bundle=y
 CONFIG_PACKAGE_libuci-lua=y
+EOF
+        fi
+
+        if [ "$ENABLE_ADGUARDHOME" = "true" ]; then
+            cat <<'EOF'
+# AdGuard Home
+CONFIG_PACKAGE_adguardhome=y
+CONFIG_PACKAGE_luci-app-adguardhome=y
+CONFIG_PACKAGE_luci-i18n-adguardhome-zh-cn=y
 EOF
         fi
 
         if [ "$ENABLE_LUCKY" = "true" ]; then
             cat <<'EOF'
+# Lucky 3.x
 CONFIG_PACKAGE_lucky=y
 CONFIG_PACKAGE_luci-app-lucky=y
 CONFIG_PACKAGE_luci-i18n-lucky-zh-cn=y
+EOF
+        fi
+
+        if [ "$ENABLE_EXTRA_APPS" = "true" ]; then
+            cat <<'EOF'
+# R3S extra apps
+CONFIG_PACKAGE_rclone=y
+CONFIG_PACKAGE_openssh-sftp-server=y
+CONFIG_PACKAGE_ca-bundle=y
+CONFIG_PACKAGE_curl=y
+CONFIG_PACKAGE_bash=y
+CONFIG_PACKAGE_ip-full=y
+CONFIG_PACKAGE_unzip=y
+CONFIG_PACKAGE_kmod-wireguard=y
+CONFIG_PACKAGE_wireguard-tools=y
+CONFIG_PACKAGE_luci-proto-wireguard=y
+CONFIG_PACKAGE_openvpn-openssl=y
+CONFIG_PACKAGE_openvpn-easy-rsa=y
+CONFIG_PACKAGE_luci-app-openvpn-server=y
+CONFIG_PACKAGE_luci-i18n-openvpn-server-zh-cn=y
+CONFIG_PACKAGE_rtp2httpd=y
+CONFIG_PACKAGE_luci-app-rtp2httpd=y
+CONFIG_PACKAGE_luci-i18n-rtp2httpd-zh-cn=y
+CONFIG_PACKAGE_vlmcsd=y
+CONFIG_PACKAGE_luci-app-vlmcsd=y
+CONFIG_PACKAGE_luci-i18n-vlmcsd-zh-cn=y
+CONFIG_PACKAGE_ttyd=y
+CONFIG_PACKAGE_luci-app-ttyd=y
+CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+EOF
+            if [ "${FW_VERSION%%.*}" -ge 25 ]; then
+                echo "CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y"
+            else
+                echo "CONFIG_PACKAGE_luci-i18n-opkg-zh-cn=y"
+            fi
+        fi
+
+        if [ "$ENABLE_ALPHA_THEME" = "true" ]; then
+            cat <<'EOF'
+# Alpha theme
+CONFIG_PACKAGE_luci-theme-alpha=y
+CONFIG_PACKAGE_luci-app-alpha-config=y
 EOF
         fi
     } > "$out_file"
@@ -130,12 +281,12 @@ pppoe_account=${PPPOE_ACCOUNT}
 pppoe_password=${PPPOE_PASSWORD}
 EOF
 
-# Bundle Mihomo (clash_meta) core + GeoIP/GeoSite when OpenClash is enabled
+# Bundle Mihomo Smart (clash_meta) core + GeoIP/GeoSite when OpenClash is enabled
 if [ "$ENABLE_OPENCLASH" = "true" ]; then
-    echo "==> Downloading Mihomo clash_meta core and GeoIP/GeoSite..."
+    echo "==> Downloading Mihomo Smart clash_meta core and GeoIP/GeoSite..."
     mkdir -p friendlywrt/files/etc/openclash/core
     curl -fsSL --retry 3 --retry-delay 2 \
-        "https://raw.githubusercontent.com/vernesong/OpenClash/core/master/meta/clash-linux-arm64.tar.gz" \
+        "https://raw.githubusercontent.com/vernesong/OpenClash/core/master/smart/clash-linux-arm64.tar.gz" \
         | tar xOvz > friendlywrt/files/etc/openclash/core/clash_meta
     chmod 755 friendlywrt/files/etc/openclash/core/clash_meta
     curl -fsSL --retry 3 --retry-delay 2 \
@@ -146,4 +297,4 @@ if [ "$ENABLE_OPENCLASH" = "true" ]; then
         -o friendlywrt/files/etc/openclash/GeoSite.dat
 fi
 
-echo "==> custome_config.sh completed (hardware/kernel/U-Boot configs untouched)."
+echo "==> custome_config.sh completed (hardware/kernel/U-Boot/DTS/kmod configs untouched)."

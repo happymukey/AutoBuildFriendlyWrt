@@ -12,11 +12,17 @@
     - **机身 LAN 口（`eth1`，PCIe `0000:01:00.0`）** → 独立 `IPTV` 接口（DHCP、`igmpversion=2`、`defaultroute=0`、`peerdns=0`、`metric=50`）。
   - 公开仓库**不包含**任何私有 `macaddr` / `clientid` / `vendorid` / 密钥，刷机后导入私人备份即可自动补齐 `IPTV` 鉴权参数与 `rtp2httpd` 绑定。
   - 若启用 `enable_pppoe=yes`，则保留官方主路由 `eth0=WAN`、`eth1=LAN` 默认映射。
-- **自定义软件方案（不含 Passwall / filemanager / argon-config）**：
-  - `enable_openclash`（默认开启）：`luci-app-openclash` + 最新 Mihomo `clash_meta`（`arm64`）+ `GeoIP.dat` / `GeoSite.dat`
-  - `enable_adguardhome`（默认开启）：`adguardhome` + `luci-app-adguardhome`
-  - `enable_lucky`（默认开启）：`lucky` + `luci-app-lucky` + 中文语言包
-  - `enable_extra_apps`（默认开启）：`rclone`、`wireguard-tools`、`luci-proto-wireguard`、`openvpn-openssl`、`luci-app-ttyd`、`openssh-sftp-server`、`ruby`、`ruby-yaml`、`libuci-lua`、`luci-compat`、`curl`、`bash`、`ip-full`、`unzip`；`25.12` 额外含中文包管理器
+- **精简软件栈（零硬件改动，严格排除 `cpufreq` / `Passwall` / 默认多余软件）**：
+  - **保留 / 新增软件**：
+    - `enable_openclash`（默认开启）：`luci-app-openclash` + **Mihomo Smart 内核**（`smart/clash-linux-arm64`）+ `GeoIP.dat` / `GeoSite.dat` + `dnsmasq-full`（禁用 `dnsmasq`）
+    - `enable_adguardhome`（默认开启）：`adguardhome` + `luci-app-adguardhome`（ImmortalWrt `openwrt-25.12`）+ 中文语言包
+    - `enable_lucky`（默认开启）：`lucky` + `luci-app-lucky`（Lucky 3.x `v3.5.0`）+ 中文语言包
+    - `enable_extra_apps`（默认开启）：OpenVPN Server（`openvpn-openssl`、`openvpn-easy-rsa`、`luci-app-openvpn-server`）、WireGuard（`kmod-wireguard`、`wireguard-tools`、`luci-proto-wireguard`）、IPTV `rtp2httpd`（`rtp2httpd`、`luci-app-rtp2httpd`）、KMS `vlmcsd`（`vlmcsd`、`luci-app-vlmcsd`）、`rclone`、`ttyd` / `luci-app-ttyd`、`openssh-sftp-server`、`ca-bundle`、`curl`、`bash`、`ip-full`、`unzip` 及对应中文语言包（`25.x` 含中文包管理器）
+    - `enable_alpha_theme`（默认开启）：`luci-theme-alpha` + `luci-app-alpha-config`（保留官方 `luci-theme-argon`）
+  - **明确剔除 / 禁用软件**：
+    - `cpufreq`、`luci-app-cpufreq`、`Passwall`（`luci-app-passwall`）、`filemanager`（`luci-app-filemanager`）、`argon-config`（`luci-app-argon-config`）
+    - FriendlyWrt 默认内置的多余用户态软件：`samba4`、`aria2`、`minidlna`、`smartdns`、`adblock`、`collectd` / `luci-app-statistics`、`ddns`、`upnp`、`sqm`、`hd-idle`、`nlbwmon`、`watchcat`、`vsftpd`、`diskman` / `smartmontools`、`luci-app-commands`、多余语言包（仅保留 `zh_Hans` / `en`）及多余主题（`material` / `openwrt-2020`）
+  - **零硬件改动保证**：所有友善官方 `u-boot`、`rkbin`、`kernel-rockchip`、DTS、`kmod-*`、`CONFIG_ALL_KMODS`、`CONFIG_TARGET_*`、`05-wifi` 均保持原样，不修改一行。
 
 ## 如何触发构建
 

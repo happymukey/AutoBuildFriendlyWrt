@@ -25,7 +25,7 @@ on:
           - rk3399
           - rk3328
       custom_router_ip:
-        description: "管理后台 LAN IP（不改动官方网口映射）"
+        description: "管理后台 LAN IP（旁路由默认 eth0→br-lan，eth1→IPTV；启用 PPPoE 时保留官方映射）"
         required: true
         default: '192.168.2.254'
       include_docker:
@@ -37,7 +37,7 @@ on:
           - 'no'
           - 'yes'
       enable_openclash:
-        description: "集成 OpenClash + Mihomo Smart 内核与 Geo 数据"
+        description: "集成 OpenClash + Mihomo Smart 内核（smart/clash-linux-arm64）与 Geo 数据"
         required: false
         type: boolean
         default: true
@@ -52,7 +52,12 @@ on:
         type: boolean
         default: true
       enable_extra_apps:
-        description: "集成常用工具（rclone/WireGuard/OpenVPN/ttyd 等，不含 Passwall）"
+        description: "精简后的 R3S 常用软件（rclone/WireGuard/OpenVPN Server/rtp2httpd/vlmcsd/ttyd，排除 cpufreq/Passwall/默认多余软件）"
+        required: false
+        type: boolean
+        default: true
+      enable_alpha_theme:
+        description: "集成 Alpha 主题与配置插件"
         required: false
         type: boolean
         default: true
@@ -164,6 +169,7 @@ jobs:
           ENABLE_ADGUARDHOME: ${{ inputs.enable_adguardhome }}
           ENABLE_LUCKY: ${{ inputs.enable_lucky }}
           ENABLE_EXTRA_APPS: ${{ inputs.enable_extra_apps }}
+          ENABLE_ALPHA_THEME: ${{ inputs.enable_alpha_theme }}
           ENABLE_PPPOE: ${{ inputs.enable_pppoe }}
           PPPOE_ACCOUNT: ${{ inputs.pppoe_account }}
           PPPOE_PASSWORD: ${{ inputs.pppoe_password }}
@@ -185,6 +191,55 @@ jobs:
           TARGET_FRIENDLYWRT_CONFIG=${CONFIG}
           EOL
           DEBUG_DOT_CONFIG=1 ./build.sh friendlywrt
+
+          echo "==> Running .config sanity check..."
+          CFG="friendlywrt/.config"
+          if [ ! -f "$CFG" ]; then
+            echo "ERROR: $CFG not found"
+            exit 1
+          fi
+          for forbidden in cpufreq luci-app-cpufreq; do
+            if grep -qx "CONFIG_PACKAGE_${forbidden}=y" "$CFG"; then
+              echo "ERROR: Forbidden package CONFIG_PACKAGE_${forbidden}=y found in $CFG"
+              exit 1
+            fi
+          done
+          check_pkg() {
+            local pkg="$1"
+            if grep -qx "CONFIG_PACKAGE_${pkg}=y" "$CFG"; then
+              echo "  [OK] CONFIG_PACKAGE_${pkg}=y"
+            else
+              echo "  [MISSING] CONFIG_PACKAGE_${pkg}=y"
+              MISSING=1
+            fi
+          }
+          MISSING=0
+          [ "${{ inputs.enable_openclash }}" = "true" ] && check_pkg luci-app-openclash
+          if [ "${{ inputs.enable_adguardhome }}" = "true" ]; then
+            check_pkg adguardhome
+            check_pkg luci-app-adguardhome
+          fi
+          if [ "${{ inputs.enable_lucky }}" = "true" ]; then
+            check_pkg lucky
+            check_pkg luci-app-lucky
+          fi
+          if [ "${{ inputs.enable_extra_apps }}" = "true" ]; then
+            for p in rtp2httpd luci-app-rtp2httpd vlmcsd luci-app-vlmcsd luci-app-openvpn-server; do
+              check_pkg "$p"
+            done
+          fi
+          if [ "${{ inputs.enable_alpha_theme }}" = "true" ]; then
+            check_pkg luci-theme-alpha
+            check_pkg luci-app-alpha-config
+          fi
+          echo "--- Disabled packages status ---"
+          for p in cpufreq luci-app-cpufreq luci-app-passwall luci-app-filemanager luci-app-argon-config samba4-server aria2 minidlna smartdns adblock collectd luci-app-statistics; do
+            grep -E "^#? ?CONFIG_PACKAGE_${p}(=y| is not set)$" "$CFG" || echo "  (not present) ${p}"
+          done
+          if [ "$MISSING" -ne 0 ]; then
+            echo "ERROR: One or more required packages were silently dropped from $CFG"
+            exit 1
+          fi
 
       - name: Download packages
         run: |
