@@ -31,6 +31,7 @@
 GitHub → **Actions** → **Build FriendlyWrt (Official Hardware + Custom Software)** → **Run workflow**（默认值已匹配 NanoPi R3S）。
 
 - **`overlay_size_mb` 输入项**：默认 `5120` MiB（`5 GiB`），可选 `10240` / `8192` / `4096` / `2048` / `1536`；构建时会自动按需放大 `TARGET_SD_IMAGESIZE`，`/opt` 仍会在首次开机自动扩容占满 TF/eMMC 剩余空间。
+- **具体小版本号自动解析**：构建会自动读取上游 `rockchip/03-custom` 中的 `CONFIG_VERSION_NUMBER`（如 `25.12.5` / `24.10.4`），用于 Release 标题、tag、最终镜像文件名及 Release 说明（中间产物与 `DIST_DIR` 仍保持主版本号）。
 
 ## 如何同步上游更新
 
