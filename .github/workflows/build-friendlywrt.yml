@@ -272,6 +272,18 @@ jobs:
             else
               echo "  [OK] CONFIG_ALL_KMODS is disabled"
             fi
+            if grep -qx "CONFIG_RUBY_ENABLE_YJIT=y" "$CFG"; then
+              echo "  [ERROR] CONFIG_RUBY_ENABLE_YJIT=y should be disabled in fast_build mode"
+              exit 1
+            else
+              echo "  [OK] CONFIG_RUBY_ENABLE_YJIT is disabled"
+            fi
+            if grep -qx "CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y" "$CFG"; then
+              echo "  [ERROR] CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y should be disabled in fast_build mode"
+              exit 1
+            else
+              echo "  [OK] CONFIG_BPF_TOOLCHAIN_BUILD_LLVM is disabled"
+            fi
           fi
           if [ "${{ inputs.enable_alpha_theme }}" = "true" ]; then
             check_pkg luci-theme-alpha
@@ -288,7 +300,7 @@ jobs:
 
       - name: Restore dl and ccache
         if: inputs.fast_build
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             project/friendlywrt/dl
@@ -311,12 +323,23 @@ jobs:
             echo "::warning::parallel build failed, running single-threaded diagnostic (timeout 20m) with V=s"
             timeout 20m make -j1 V=s
           fi
-          if [ "${{ inputs.fast_build }}" = "true" ]; then
-            if [ -d .ccache ] && command -v ccache >/dev/null 2>&1; then
-              CCACHE_DIR="$PWD/.ccache" ccache -M 3G
-              CCACHE_DIR="$PWD/.ccache" ccache -s || true
-            fi
+
+      - name: Trim ccache
+        if: always() && inputs.fast_build
+        run: |
+          if [ -d project/friendlywrt/.ccache ] && command -v ccache >/dev/null 2>&1; then
+            CCACHE_DIR="$PWD/project/friendlywrt/.ccache" ccache -M 3G
+            CCACHE_DIR="$PWD/project/friendlywrt/.ccache" ccache -s || true
           fi
+
+      - name: Save dl and ccache
+        if: always() && inputs.fast_build
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            project/friendlywrt/dl
+            project/friendlywrt/.ccache
+          key: fw-${{ inputs.cpu }}-${{ needs.prepare_release.outputs.branch_version }}-fast-${{ github.run_id }}
 
       - name: Package rootfs, host-pm, and source metadata
         run: |

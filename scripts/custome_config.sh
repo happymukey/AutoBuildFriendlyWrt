@@ -81,9 +81,14 @@ for cfg_dir in configs/rockchip configs/rockchip-docker; do
         # Remove collectd-mod-* lines without touching any kmod-* or kernel lines
         sed -i -E '/^#? ?CONFIG_PACKAGE_collectd-mod-/d' "${cfg_dir}/01-nanopi"
         if [ "$FAST_BUILD" = "true" ]; then
-            echo "==> Fast build: pruning CONFIG_ALL_KMODS=y and CONFIG_ALL_NONSHARED=y from ${cfg_dir}/01-nanopi..."
+            echo "==> Fast build: pruning CONFIG_ALL_KMODS=y, CONFIG_ALL_NONSHARED=y, and LLVM BPF toolchain from ${cfg_dir}/01-nanopi..."
             sed -i -E '/^CONFIG_ALL_KMODS=y$/d' "${cfg_dir}/01-nanopi"
             sed -i -E '/^CONFIG_ALL_NONSHARED=y$/d' "${cfg_dir}/01-nanopi"
+            sed -i -E '/^CONFIG_BPF_TOOLCHAIN_BUILD_LLVM=y$/d' "${cfg_dir}/01-nanopi"
+            sed -i -E '/^CONFIG_HAS_BPF_TOOLCHAIN=y$/d' "${cfg_dir}/01-nanopi"
+            sed -i -E '/^CONFIG_NEED_BPF_TOOLCHAIN=y$/d' "${cfg_dir}/01-nanopi"
+            sed -i -E '/^CONFIG_USE_LLVM_BUILD=y$/d' "${cfg_dir}/01-nanopi"
+            sed -i -E '/^CONFIG_SDK_LLVM_BPF=y$/d' "${cfg_dir}/01-nanopi"
         fi
     fi
 
@@ -216,6 +221,7 @@ CONFIG_PACKAGE_kmod-inet-diag=y
 CONFIG_PACKAGE_kmod-nft-tproxy=y
 CONFIG_PACKAGE_ruby=y
 CONFIG_PACKAGE_ruby-yaml=y
+# CONFIG_RUBY_ENABLE_YJIT is not set
 CONFIG_PACKAGE_bash=y
 CONFIG_PACKAGE_curl=y
 CONFIG_PACKAGE_ip-full=y
@@ -291,6 +297,11 @@ EOF
 # Fast build: disable unselected =m kmods (all =y R3S hardware/app kmods remain intact) & enable ccache
 # CONFIG_ALL_KMODS is not set
 # CONFIG_ALL_NONSHARED is not set
+# Skip building host LLVM BPF toolchain (~3h saved on GitHub runner); libbpf only needs libelf
+CONFIG_BPF_TOOLCHAIN_NONE=y
+# CONFIG_BPF_TOOLCHAIN_BUILD_LLVM is not set
+# CONFIG_SDK_LLVM_BPF is not set
+# CONFIG_USE_LLVM_BUILD is not set
 CONFIG_CCACHE=y
 EOF
         fi
