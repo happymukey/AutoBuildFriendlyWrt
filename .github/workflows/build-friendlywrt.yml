@@ -484,11 +484,30 @@ jobs:
           cd project
           ./build.sh sd-img
           grep -E 'CMDLINE:|userdata|opt' "scripts/sd-fuse/${{ steps.config.outputs.dist_dir }}/parameter.txt" || true
-          mv "out/${{ steps.config.outputs.img_filename }}" ../artifact/
+          img_file="${{ steps.config.outputs.img_filename }}"
+          if [ -f "out/${img_file}.gz" ]; then
+            mv "out/${img_file}.gz" ../artifact/
+            rm -f "out/${img_file}"
+          else
+            mv "out/${img_file}" ../artifact/
+          fi
 
           if [ "${{ inputs.build_eflasher }}" == "true" ]; then
             ./build.sh emmc-img
-            mv out/*eflasher*.img ../artifact/ || true
+            shopt -s nullglob
+            eflasher_gz=(out/*eflasher*.img.gz)
+            if [ "${#eflasher_gz[@]}" -gt 0 ]; then
+              mv "${eflasher_gz[@]}" ../artifact/
+              for f in "${eflasher_gz[@]}"; do
+                rm -f "${f%.gz}"
+              done
+            else
+              eflasher_img=(out/*eflasher*.img)
+              if [ "${#eflasher_img[@]}" -gt 0 ]; then
+                mv "${eflasher_img[@]}" ../artifact/
+              fi
+            fi
+            shopt -u nullglob
           fi
 
           pushd scripts/sd-fuse/ > /dev/null
@@ -504,7 +523,9 @@ jobs:
           popd > /dev/null
 
           cd ../artifact/
-          gzip *.img
+          if ls *.img >/dev/null 2>&1; then
+            gzip *.img
+          fi
           sha256sum *.img.gz *.tgz > SHA256SUMS.txt
 
       - name: Upload final images and update release notes
