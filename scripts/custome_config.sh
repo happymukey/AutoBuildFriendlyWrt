@@ -172,6 +172,11 @@ if [ "${#IMMORTAL_LUCI_APPS[@]}" -gt 0 ]; then
             sed -i 's|include \.\./\.\./luci\.mk|include $(TOPDIR)/feeds/luci/luci.mk|g' \
                 "${CUSTOM_PKG_DIR}/${app_name}/Makefile"
         fi
+        # Avoid apk file-ownership conflict with openvpn-openssl (both ship /etc/config/openvpn)
+        if [ "$app_name" = "luci-app-openvpn-server" ]; then
+            rm -f "${CUSTOM_PKG_DIR}/${app_name}/root/etc/config/openvpn"
+            rmdir "${CUSTOM_PKG_DIR}/${app_name}/root/etc/config" 2>/dev/null || true
+        fi
     done
     rm -rf /tmp/immortalwrt-luci
 fi
