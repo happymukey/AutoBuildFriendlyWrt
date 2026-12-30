@@ -304,10 +304,15 @@ jobs:
         with:
           path: |
             project/friendlywrt/dl
+            !project/friendlywrt/dl/go-mod-cache
             project/friendlywrt/.ccache
           key: fw-${{ inputs.cpu }}-${{ needs.prepare_release.outputs.branch_version }}-fast-${{ github.run_id }}
           restore-keys: |
             fw-${{ inputs.cpu }}-${{ needs.prepare_release.outputs.branch_version }}-fast-
+
+      - name: Clear restored go-mod-cache (prevent stale Go module errors)
+        if: inputs.fast_build
+        run: rm -rf project/friendlywrt/dl/go-mod-cache
 
       - name: Download packages
         run: |
@@ -338,6 +343,7 @@ jobs:
         with:
           path: |
             project/friendlywrt/dl
+            !project/friendlywrt/dl/go-mod-cache
             project/friendlywrt/.ccache
           key: fw-${{ inputs.cpu }}-${{ needs.prepare_release.outputs.branch_version }}-fast-${{ github.run_id }}
 
